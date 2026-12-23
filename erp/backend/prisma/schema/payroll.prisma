@@ -1,0 +1,381 @@
+enum ComponentKind {
+  EARNING
+  DEDUCTION
+  SYSTEM
+}
+
+enum DeductionType {
+  PRE_TAX
+  POST_TAX
+}
+
+enum EmployeeStatus {
+  ACTIVE
+  INACTIVE
+  TERMINATED
+}
+
+enum RunStatus {
+  OPEN
+  APPROVED
+}
+
+enum LoanStatus {
+  ACTIVE
+  CLOSED
+}
+
+enum SchemeType {
+  FLAT_RATE
+  FIXED
+}
+
+enum LineKind {
+  EARNING
+  DEDUCTION
+  EMPLOYER
+}
+
+model Department {
+  id        String     @id @default(uuid()) @db.Uuid
+  companyId String     @db.Uuid
+  code      String
+  name      String
+  nameKey   String
+  active    Boolean    @default(true)
+  employees Employee[]
+
+  @@unique([companyId, id])
+  @@unique([companyId, code])
+  @@unique([companyId, nameKey])
+  @@map("payroll_departments")
+}
+
+model Designation {
+  id        String     @id @default(uuid()) @db.Uuid
+  companyId String     @db.Uuid
+  code      String
+  name      String
+  nameKey   String
+  active    Boolean    @default(true)
+  employees Employee[]
+
+  @@unique([companyId, id])
+  @@unique([companyId, code])
+  @@unique([companyId, nameKey])
+  @@map("payroll_designations")
+}
+
+model Account {
+  id         String      @id @default(uuid()) @db.Uuid
+  companyId  String      @db.Uuid
+  number     String
+  name       String
+  isBank     Boolean     @default(false)
+  active     Boolean     @default(true)
+  components Component[]
+  employees  Employee[]
+
+  @@unique([companyId, id])
+  @@unique([companyId, number])
+  @@map("payroll_accounts")
+}
+
+model Component {
+  id             String              @id @default(uuid()) @db.Uuid
+  companyId      String              @db.Uuid
+  code           String
+  name           String
+  kind           ComponentKind
+  deductionType  DeductionType?
+  incomeTax      Boolean             @default(false)
+  socialSecurity Boolean             @default(false)
+  eobi           Boolean             @default(false)
+  medicalExempt  Boolean             @default(false)
+  accountId      String?             @db.Uuid
+  active         Boolean             @default(true)
+  account        Account?            @relation(fields: [companyId, accountId], references: [companyId, id], onDelete: NoAction, onUpdate: NoAction)
+  employees      EmployeeComponent[]
+
+  @@unique([companyId, id])
+  @@unique([companyId, code])
+  @@map("payroll_components")
+}
+
+model Employee {
+  id                  String              @id @default(uuid()) @db.Uuid
+  companyId           String              @db.Uuid
+  code                String
+  externalCode        String?
+  title               String?
+  firstName           String
+  lastName            String?
+  fatherName          String?
+  gender              String
+  dateOfBirth         DateTime            @db.Date
+  cnic                String?
+  mobile              String?
+  email               String?
+  address             String?
+  remarks             String?
+  departmentId        String              @db.Uuid
+  designationId       String              @db.Uuid
+  netSalaryAccountId  String              @db.Uuid
+  joiningDate         DateTime            @db.Date
+  payrollStartDate    DateTime            @db.Date
+  leavingDate         DateTime?           @db.Date
+  status              EmployeeStatus      @default(ACTIVE)
+  lateAllowed         Int                 @default(0)
+  lateRate            Decimal             @default(0) @db.Decimal(14, 2)
+  incomeTax           Boolean             @default(true)
+  eobi                Boolean             @default(false)
+  socialSecurity      Boolean             @default(false)
+  providentFund       Boolean             @default(false)
+  taxMonthlyOnly      Boolean             @default(false)
+  ntn                 String?
+  eobiNumber          String?
+  ssNumber            String?
+  province            String?
+  openingTaxDate      DateTime?           @db.Date
+  openingTaxable      Decimal             @default(0) @db.Decimal(14, 2)
+  openingTax          Decimal             @default(0) @db.Decimal(14, 2)
+  paymentMethod       String?
+  bankName            String?
+  accountTitle        String?
+  accountNumber       String?
+  createdAt           DateTime            @default(now()) @db.Timestamptz
+  department          Department          @relation(fields: [companyId, departmentId], references: [companyId, id], onDelete: NoAction, onUpdate: NoAction)
+  designation         Designation         @relation(fields: [companyId, designationId], references: [companyId, id], onDelete: NoAction, onUpdate: NoAction)
+  netSalaryAccount    Account             @relation(fields: [companyId, netSalaryAccountId], references: [companyId, id], onDelete: NoAction, onUpdate: NoAction)
+  components          EmployeeComponent[]
+  loans               Loan[]
+  advances            Advance[]
+  leaves              LeaveEntry[]
+  payslips            Payslip[]
+
+  @@unique([companyId, id])
+  @@unique([companyId, code])
+  @@map("payroll_employees")
+}
+
+model EmployeeComponent {
+  id          String    @id @default(uuid()) @db.Uuid
+  companyId   String    @db.Uuid
+  employeeId  String    @db.Uuid
+  componentId String    @db.Uuid
+  unit        Decimal   @default(1) @db.Decimal(14, 4)
+  rate        Decimal   @db.Decimal(14, 4)
+  employee    Employee  @relation(fields: [companyId, employeeId], references: [companyId, id], onDelete: Cascade, onUpdate: NoAction)
+  component   Component @relation(fields: [companyId, componentId], references: [companyId, id], onDelete: NoAction, onUpdate: NoAction)
+
+  @@unique([companyId, employeeId, componentId])
+  @@map("payroll_employee_components")
+}
+
+model TaxSlab {
+  id          String   @id @default(uuid()) @db.Uuid
+  companyId   String   @db.Uuid
+  taxYear     Int
+  fromAmount  Decimal  @db.Decimal(14, 2)
+  toAmount    Decimal? @db.Decimal(14, 2)
+  fixedTax    Decimal  @default(0) @db.Decimal(14, 2)
+  ratePercent Decimal  @db.Decimal(7, 4)
+
+  @@index([companyId, taxYear])
+  @@map("payroll_tax_slabs")
+}
+
+model StatutorySetting {
+  companyId        String  @id @db.Uuid
+  eobiWageBase     Decimal @default(0) @db.Decimal(14, 2)
+  eobiEmployeeRate Decimal @default(0) @db.Decimal(7, 4)
+  eobiEmployerRate Decimal @default(0) @db.Decimal(7, 4)
+  pfEmployeeRate   Decimal @default(0) @db.Decimal(7, 4)
+  pfEmployerRate   Decimal @default(0) @db.Decimal(7, 4)
+  unpaidDayDivisor Int     @default(30)
+
+  @@map("payroll_statutory_settings")
+}
+
+model SocialSecurityScheme {
+  id             String     @id @default(uuid()) @db.Uuid
+  companyId      String     @db.Uuid
+  province       String
+  type           SchemeType @default(FLAT_RATE)
+  active         Boolean    @default(false)
+  employeeRate   Decimal    @default(0) @db.Decimal(7, 4)
+  employerRate   Decimal    @default(0) @db.Decimal(7, 4)
+  wageCeiling    Decimal    @default(0) @db.Decimal(14, 2)
+  employeeAmount Decimal    @default(0) @db.Decimal(14, 2)
+  employerAmount Decimal    @default(0) @db.Decimal(14, 2)
+
+  @@unique([companyId, province])
+  @@map("payroll_social_security")
+}
+
+model Advance {
+  id              String   @id @default(uuid()) @db.Uuid
+  companyId       String   @db.Uuid
+  employeeId      String   @db.Uuid
+  accountId       String   @db.Uuid
+  bankAccountId   String   @db.Uuid
+  transactionDate DateTime @db.Date
+  payrollDate     DateTime @db.Date
+  amount          Decimal  @db.Decimal(14, 2)
+  reference       String?
+  description     String?
+  recoveredRunId  String?  @db.Uuid
+  createdAt       DateTime @default(now()) @db.Timestamptz
+  employee        Employee @relation(fields: [companyId, employeeId], references: [companyId, id], onDelete: NoAction, onUpdate: NoAction)
+
+  @@index([companyId, payrollDate])
+  @@map("payroll_advances")
+}
+
+model Loan {
+  id               String          @id @default(uuid()) @db.Uuid
+  companyId        String          @db.Uuid
+  reference        String
+  employeeId       String          @db.Uuid
+  accountId        String          @db.Uuid
+  loanDate         DateTime        @db.Date
+  startDate        DateTime        @db.Date
+  amount           Decimal         @db.Decimal(14, 2)
+  alreadyRepaid    Decimal         @default(0) @db.Decimal(14, 2)
+  monthlyDeduction Decimal         @db.Decimal(14, 2)
+  notes            String?
+  status           LoanStatus      @default(ACTIVE)
+  employee         Employee        @relation(fields: [companyId, employeeId], references: [companyId, id], onDelete: NoAction, onUpdate: NoAction)
+  repayments       LoanRepayment[]
+
+  @@unique([companyId, id])
+  @@unique([companyId, reference])
+  @@map("payroll_loans")
+}
+
+model LoanRepayment {
+  id            String   @id @default(uuid()) @db.Uuid
+  companyId     String   @db.Uuid
+  loanId        String   @db.Uuid
+  date          DateTime @db.Date
+  amount        Decimal  @db.Decimal(14, 2)
+  bankAccountId String?  @db.Uuid
+  reference     String?
+  description   String?
+  runId         String?  @db.Uuid
+  loan          Loan     @relation(fields: [companyId, loanId], references: [companyId, id], onDelete: Cascade, onUpdate: NoAction)
+
+  @@index([companyId, loanId])
+  @@map("payroll_loan_repayments")
+}
+
+model LeaveEntry {
+  id          String   @id @default(uuid()) @db.Uuid
+  companyId   String   @db.Uuid
+  employeeId  String   @db.Uuid
+  month       DateTime @db.Date
+  recordDate  DateTime @db.Date
+  unpaidDays  Decimal  @default(0) @db.Decimal(5, 2)
+  lateAllowed Int      @default(0)
+  lateActual  Int      @default(0)
+  employee    Employee @relation(fields: [companyId, employeeId], references: [companyId, id], onDelete: Cascade, onUpdate: NoAction)
+
+  @@unique([companyId, employeeId, month])
+  @@map("payroll_leave_entries")
+}
+
+model PayrollRun {
+  id           String    @id @default(uuid()) @db.Uuid
+  companyId    String    @db.Uuid
+  number       Int
+  month        DateTime  @db.Date
+  periodFrom   DateTime  @db.Date
+  periodTo     DateTime  @db.Date
+  taxYear      Int
+  status       RunStatus @default(OPEN)
+  description  String?
+  calculatedAt DateTime? @db.Timestamptz
+  approvedAt   DateTime? @db.Timestamptz
+  payslips     Payslip[]
+
+  @@unique([companyId, id])
+  @@unique([companyId, month])
+  @@unique([companyId, number])
+  @@map("payroll_runs")
+}
+
+model Payslip {
+  id           String        @id @default(uuid()) @db.Uuid
+  companyId    String        @db.Uuid
+  runId        String        @db.Uuid
+  employeeId   String        @db.Uuid
+  snapshot     Json
+  earnings     Decimal       @default(0) @db.Decimal(14, 2)
+  deductions   Decimal       @default(0) @db.Decimal(14, 2)
+  employerCost Decimal       @default(0) @db.Decimal(14, 2)
+  net          Decimal       @default(0) @db.Decimal(14, 2)
+  taxable      Decimal       @default(0) @db.Decimal(14, 2)
+  incomeTax    Decimal       @default(0) @db.Decimal(14, 2)
+  run          PayrollRun    @relation(fields: [companyId, runId], references: [companyId, id], onDelete: Cascade, onUpdate: NoAction)
+  employee     Employee      @relation(fields: [companyId, employeeId], references: [companyId, id], onDelete: NoAction, onUpdate: NoAction)
+  lines        PayslipLine[]
+
+  @@unique([companyId, id])
+  @@unique([companyId, runId, employeeId])
+  @@map("payroll_payslips")
+}
+
+model PayslipLine {
+  id        String   @id @default(uuid()) @db.Uuid
+  companyId String   @db.Uuid
+  payslipId String   @db.Uuid
+  code      String
+  name      String
+  kind      LineKind
+  unit      Decimal? @db.Decimal(14, 4)
+  rate      Decimal? @db.Decimal(14, 4)
+  amount    Decimal  @db.Decimal(14, 2)
+  accountId String?  @db.Uuid
+  sourceId  String?  @db.Uuid
+  manual    Boolean  @default(false)
+  payslip   Payslip  @relation(fields: [companyId, payslipId], references: [companyId, id], onDelete: Cascade, onUpdate: NoAction)
+
+  @@index([companyId, payslipId])
+  @@map("payroll_payslip_lines")
+}
+
+model PrintTemplate {
+  id        String   @id @default(uuid()) @db.Uuid
+  companyId String   @db.Uuid
+  name      String
+  settings  Json
+  isDefault Boolean  @default(false)
+  active    Boolean  @default(true)
+  createdAt DateTime @default(now()) @db.Timestamptz
+
+  @@unique([companyId, id])
+  @@unique([companyId, name])
+  @@map("payroll_print_templates")
+}
+
+model Signature {
+  id        String   @id @default(uuid()) @db.Uuid
+  companyId String   @db.Uuid
+  name      String
+  image     Bytes
+  mime      String
+  active    Boolean  @default(true)
+  createdAt DateTime @default(now()) @db.Timestamptz
+
+  @@unique([companyId, id])
+  @@unique([companyId, name])
+  @@map("payroll_signatures")
+}
+
+model Logo {
+  companyId String @id @db.Uuid
+  image     Bytes
+  mime      String
+
+  @@map("payroll_logos")
+}

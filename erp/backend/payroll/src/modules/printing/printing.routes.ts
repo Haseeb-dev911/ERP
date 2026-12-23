@@ -1,0 +1,20 @@
+import { Router } from "express";
+import { can } from "../../../../src/middleware/company-context";
+import * as c from "./printing.controller";
+
+export const printingRouter = Router({ mergeParams: true });
+printingRouter.get("/print-templates", can("printing.access"), c.templates);
+printingRouter.get("/print-templates/defaults", can("printing.access"), c.defaults);
+printingRouter.post("/print-templates/preview", can("printing.preview"), c.preview);
+printingRouter.get("/print-templates/:id", can("printing.access"), c.template);
+printingRouter.post("/print-templates", can("printing.add"), c.create);
+printingRouter.put("/print-templates/:id", can("printing.design"), c.update);
+printingRouter.post("/print-templates/:id/copy", can("printing.add"), c.copy);
+printingRouter.delete("/print-templates/:id", can("printing.delete"), c.remove);
+printingRouter.get("/runs/:id/payslips/:payslipId/pdf", can("calculation.print"), c.payslip);
+printingRouter.get("/runs/:id/pdf", can("calculation.print"), c.allPayslips);
+printingRouter.get("/signatures", can("signature.access", "printing.access"), c.signatures);
+printingRouter.get("/signatures/:id/image", can("signature.access"), c.signatureImage);
+printingRouter.post("/signatures", can("signature.add"), c.addSignature);
+printingRouter.patch("/signatures/:id", can("signature.edit"), c.updateSignature);
+printingRouter.delete("/signatures/:id", can("signature.delete"), c.removeSignature);

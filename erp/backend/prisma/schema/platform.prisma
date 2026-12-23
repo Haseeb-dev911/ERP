@@ -1,0 +1,125 @@
+enum ModuleKey {
+  PAYROLL
+  HR
+  ACCOUNTS
+}
+
+enum UserType {
+  ADMIN
+  USER
+}
+
+model User {
+  id           String       @id @default(uuid()) @db.Uuid
+  email        String       @unique
+  name         String
+  passwordHash String
+  failedLogins Int          @default(0)
+  lockedUntil  DateTime?    @db.Timestamptz
+  createdAt    DateTime     @default(now()) @db.Timestamptz
+  mobile       String?
+  emailVerifiedAt DateTime? @db.Timestamptz
+  tokens       EmailToken[]
+  sessions     Session[]
+  owned        Company[]
+  memberships  Membership[]
+
+  @@map("users")
+}
+
+model Session {
+  id        String    @id @default(uuid()) @db.Uuid
+  userId    String    @db.Uuid
+  familyId  String    @db.Uuid
+  tokenHash String    @unique
+  expiresAt DateTime  @db.Timestamptz
+  revokedAt DateTime? @db.Timestamptz
+  createdAt DateTime  @default(now()) @db.Timestamptz
+  user      User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([familyId])
+  @@index([userId])
+  @@map("sessions")
+}
+
+model Company {
+  id           String       @id @default(uuid()) @db.Uuid
+  ownerId      String       @db.Uuid
+  module       ModuleKey
+  name         String
+  nameKey      String
+  business     Json         @default("{}")
+  createdAt    DateTime     @default(now()) @db.Timestamptz
+  owner        User         @relation(fields: [ownerId], references: [id])
+  memberships  Membership[]
+  roles        Role[]
+
+  @@unique([ownerId, module, nameKey])
+  @@map("companies")
+}
+
+model Role {
+  id          String       @id @default(uuid()) @db.Uuid
+  companyId   String       @db.Uuid
+  name        String
+  permissions String[]
+  company     Company      @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  memberships Membership[]
+
+  @@unique([companyId, name])
+  @@unique([companyId, id])
+  @@map("roles")
+}
+
+model Membership {
+  id        String   @id @default(uuid()) @db.Uuid
+  companyId String   @db.Uuid
+  userId    String   @db.Uuid
+  userType  UserType @default(USER)
+  roleId    String?  @db.Uuid
+  active    Boolean  @default(true)
+  allowedIps String[] @default([])
+  createdAt DateTime @default(now()) @db.Timestamptz
+  company   Company  @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  role      Role?    @relation(fields: [roleId], references: [id])
+
+  @@unique([companyId, userId])
+  @@index([userId])
+  @@map("memberships")
+}
+
+model AuditLog {
+  id        String   @id @default(uuid()) @db.Uuid
+  companyId String   @db.Uuid
+  userId    String   @db.Uuid
+  userName  String
+  event     String
+  record    String
+  summary   String
+  ip        String?
+  createdAt DateTime @default(now()) @db.Timestamptz
+
+  @@index([companyId, createdAt])
+  @@map("audit_logs")
+}
+
+enum TokenKind {
+  VERIFY
+  RESET
+  INVITE
+}
+
+model EmailToken {
+  id        String    @id @default(uuid()) @db.Uuid
+  userId    String    @db.Uuid
+  kind      TokenKind
+  tokenHash String    @unique
+  expiresAt DateTime  @db.Timestamptz
+  usedAt    DateTime? @db.Timestamptz
+  createdAt DateTime  @default(now()) @db.Timestamptz
+  user      User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, kind])
+  @@map("email_tokens")
+}
