@@ -1,0 +1,28 @@
+# Secrets: never commit
+.env
+.env.*
+!.env.example
+*.env
+# Env files copied from a previous project
+/backend env/
+/frontend env/
+*.pem
+*.key
+
+node_modules/
+.next/
+out/
+dist/
+build/
+coverage/
+*.tsbuildinfo
+next-env.d.ts
+*.log
+/logs/
+erp/backend/logs/
+.uploads/
+.DS_Store
+Thumbs.db
+
+# Generated Prisma client
+erp/backend/src/generated/
