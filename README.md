@@ -1,7 +1,6 @@
 # ERP
 
-Modular ERP (Accounts, HR, Payroll). **Payroll is the only module built.** HR and Accounts have no code.
-
+Modular ERP (Accounts, HR, Payroll). 
 ## Run it
 Needs Node.js and PostgreSQL.
 
