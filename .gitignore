@@ -26,3 +26,33 @@ Thumbs.db
 
 # Generated Prisma client
 erp/backend/src/generated/
+
+# Local editor and AI tool settings (per machine)
+.vscode/
+.idea/
+*.code-workspace
+.claude/
+CLAUDE.local.md
+.mcp.json
+
+# Certificates and private key stores
+*.p12
+*.pfx
+*.crt
+
+# Database dumps, local databases, backups and archives
+*.dump
+*.sqlite
+*.sqlite3
+*.bak
+*.zip
+*.rar
+*.7z
+
+# Deployment and temporary folders
+.vercel/
+.netlify/
+.turbo/
+tmp/
+*.tmp
+*.swp
