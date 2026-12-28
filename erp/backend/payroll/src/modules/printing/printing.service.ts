@@ -1,5 +1,6 @@
 import type { z } from "zod";
 import { withTenant, type Tx } from "../../../../src/database/prisma";
+import { cache, companyScope, TTL } from "../../../../src/infrastructure/cache/cache.service";
 import { audit } from "../../../../src/shared/audit";
 import { AppError } from "../../../../src/shared/errors";
 import type { Ctx } from "../../../../src/shared/http";
@@ -28,7 +29,8 @@ async function clearDefault(tx: Tx, companyId: string, isDefault?: boolean) {
 
 export const printingService = {
   templates: (ctx: Ctx) =>
-    withTenant(ctx.companyId, (tx) => tx.printTemplate.findMany({ where: { companyId: ctx.companyId }, orderBy: { name: "asc" } })),
+    cache.wrap(companyScope(ctx.companyId), "print-templates", TTL.list, () =>
+      withTenant(ctx.companyId, (tx) => tx.printTemplate.findMany({ where: { companyId: ctx.companyId }, orderBy: { name: "asc" } }))),
   defaults: () => DEFAULT_SETTINGS,
   template: (ctx: Ctx, id: string) =>
     withTenant(ctx.companyId, async (tx) => {

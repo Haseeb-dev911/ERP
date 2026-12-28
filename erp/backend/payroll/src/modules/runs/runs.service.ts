@@ -1,6 +1,7 @@
 import Decimal from "decimal.js";
 import type { z } from "zod";
 import { withTenant, type Tx } from "../../../../src/database/prisma";
+import { Prisma } from "../../../../src/generated/prisma/client";
 import { audit } from "../../../../src/shared/audit";
 import { AppError } from "../../../../src/shared/errors";
 import type { Ctx } from "../../../../src/shared/http";
@@ -8,9 +9,11 @@ import { outstanding } from "../loans/loans.balance";
 import { MINIMUM_WAGE } from "../../pakistan";
 import { calculate, daysEmployed, money, monthsRemaining, taxYearOf } from "./engine";
 import { runsRepository as repo } from "./runs.repository";
+import { clearCalculation, retotal } from "./stale";
 import type { addLineSchema, createRunSchema, updateLineSchema } from "./runs.validation";
 
 const zero = new Decimal(0);
+const ANOTHER_OPEN = "Another payroll is open, first approve to create new payroll.";
 const total = (values: { toString(): string }[]) => values.reduce<Decimal>((a, v) => a.plus(v.toString()), zero);
 
 async function load(tx: Tx, companyId: string, id: string) {
@@ -26,23 +29,6 @@ async function loadOpen(tx: Tx, companyId: string, id: string) {
   return run;
 }
 
-export async function retotal(tx: Tx, companyId: string, payslipId: string) {
-  const lines = await tx.payslipLine.findMany({ where: { companyId, payslipId } });
-  const of = (kind: string) => total(lines.filter((l) => l.kind === kind).map((l) => l.amount));
-  const earnings = of("EARNING");
-  const deductions = of("DEDUCTION");
-  await tx.payslip.update({
-    where: { companyId_id: { companyId, id: payslipId } },
-    data: {
-      earnings: earnings.toFixed(2), deductions: deductions.toFixed(2),
-      employerCost: of("EMPLOYER").toFixed(2), net: earnings.minus(deductions).toFixed(2),
-    },
-  });
-}
-
-const markStale = (tx: Tx, companyId: string, id: string) =>
-  tx.payrollRun.update({ where: { companyId_id: { companyId, id } }, data: { calculatedAt: null } });
-
 async function calculateRun(tx: Tx, companyId: string, run: Awaited<ReturnType<typeof load>>) {
   const components = await repo.components(tx, companyId);
   const byCode = new Map(components.map((c) => [c.code, c]));
@@ -53,6 +39,8 @@ async function calculateRun(tx: Tx, companyId: string, run: Awaited<ReturnType<t
     const c = byCode.get(code)!;
     return { incomeTax: c.incomeTax, socialSecurity: c.socialSecurity, eobi: c.eobi };
   };
+
+  const accounts = new Map((await tx.account.findMany({ where: { companyId } })).map((a) => [a.number, a.id]));
 
   for (const slip of run.payslips) {
     const employee = (await tx.employee.findFirst({ where: { companyId, id: slip.employeeId } }))!;
@@ -137,12 +125,11 @@ async function calculateRun(tx: Tx, companyId: string, run: Awaited<ReturnType<t
 
     // Employer lines carry the expense account; the journal credits the component's payable account.
     const employerAccount: Record<string, string> = { S002: "1002", S003: "1003", S004: "1004" };
-    const accounts = new Map((await tx.account.findMany({ where: { companyId } })).map((a) => [a.number, a.id]));
     if (result.lines.length) {
       await tx.payslipLine.createMany({
         data: result.lines.map((l) => ({
           companyId, payslipId: slip.id, code: l.code, name: byCode.get(l.code)!.name, kind: l.kind,
-          amount: l.amount.toFixed(2), sourceId: l.sourceId,
+          amount: l.amount.toFixed(2), sourceId: l.sourceId, unit: l.unit, rate: l.rate?.toFixed(2),
           accountId: l.kind === "EMPLOYER" ? accounts.get(employerAccount[l.code]) : byCode.get(l.code)!.accountId,
         })),
       });
@@ -153,12 +140,16 @@ async function calculateRun(tx: Tx, companyId: string, run: Awaited<ReturnType<t
         earnings: result.earnings.toFixed(2), deductions: result.deductions.toFixed(2),
         employerCost: result.employerCost.toFixed(2), net: result.net.toFixed(2),
         taxable: result.taxable.toFixed(2), incomeTax: result.incomeTax.toFixed(2),
-        snapshot: { ...(slip.snapshot as object), warnings: result.warnings },
+        snapshot: { ...(slip.snapshot as object), warnings: result.warnings, incomplete: result.incomplete },
       },
     });
   }
   await tx.payrollRun.update({ where: { companyId_id: { companyId, id: run.id } }, data: { calculatedAt: new Date() } });
 }
+
+/** Reopening an earlier month would change figures later payrolls were built on. */
+const reopenBlocker = (tx: Tx, companyId: string, month: Date) =>
+  tx.payrollRun.findFirst({ where: { companyId, OR: [{ status: "OPEN" }, { month: { gt: month } }] }, select: { id: true } });
 
 function summary(run: Awaited<ReturnType<typeof repo.list>>[number]) {
   const { payslips, ...rest } = run;
@@ -178,14 +169,16 @@ export const runsService = {
   get: (ctx: Ctx, id: string) =>
     withTenant(ctx.companyId, async (tx) => {
       const run = await load(tx, ctx.companyId, id);
-      return { ...summary(run), payslips: run.payslips };
+      const canReopen = run.status === "APPROVED" && !(await reopenBlocker(tx, ctx.companyId, run.month));
+      return { ...summary(run), canReopen, payslips: run.payslips };
     }),
 
   create: (ctx: Ctx, { month, description }: z.output<typeof createRunSchema>) =>
+    // Two requests at once can both pass the check below; the unique index then stops the second.
     withTenant(ctx.companyId, async (tx) => {
       const runs = await repo.list(tx, ctx.companyId);
-      if (runs.some((r) => r.status === "OPEN")) throw AppError.conflict("Another payroll is open. Approve it before creating a new one.");
-      if (runs.some((r) => r.month.getTime() === month.getTime())) throw AppError.conflict("A payroll already exists for this month.");
+      if (runs.some((r) => r.status === "OPEN")) throw AppError.conflict(ANOTHER_OPEN);
+      if (runs.some((r) => r.month.getTime() === month.getTime())) throw AppError.conflict("A payroll already exists for this month.", "month");
       const run = await tx.payrollRun.create({
         data: {
           companyId: ctx.companyId, month, description,
@@ -197,6 +190,9 @@ export const runsService = {
       });
       await audit(tx, ctx, "Created", `payroll ${run.number}`, "Created payroll");
       return run;
+    }).catch((err: unknown) => {
+      if (!(err instanceof Prisma.PrismaClientKnownRequestError && err.code === "P2002")) throw err;
+      throw AppError.conflict(JSON.stringify(err.meta).includes("one_open") ? ANOTHER_OPEN : "This payroll was just created. Reload the list.");
     }),
 
   eligible: (ctx: Ctx, id: string) =>
@@ -231,7 +227,7 @@ export const runsService = {
         });
         await retotal(tx, ctx.companyId, slip.id);
       }
-      await markStale(tx, ctx.companyId, id);
+      await clearCalculation(tx, ctx.companyId, id);
       await audit(tx, ctx, "Action", `payroll ${run.number}`, `Added ${eligible.length} employee(s)`);
     }),
 
@@ -258,7 +254,7 @@ export const runsService = {
         },
       });
       await retotal(tx, ctx.companyId, payslipId);
-      await markStale(tx, ctx.companyId, id);
+      await clearCalculation(tx, ctx.companyId, id);
       await audit(tx, ctx, "Action", `payroll ${run.number}`, `Added component ${c.code}`);
     }),
 
@@ -273,7 +269,7 @@ export const runsService = {
         data: { ...input, manual: true, amount: money(new Decimal(input.unit).times(input.rate)).toFixed(2) },
       });
       await retotal(tx, ctx.companyId, line.payslipId);
-      await markStale(tx, ctx.companyId, id);
+      await clearCalculation(tx, ctx.companyId, id);
       await audit(tx, ctx, "Action", `payroll ${run.number}`, `Changed component ${line.code}`);
     }),
 
@@ -286,7 +282,7 @@ export const runsService = {
       await tx.payslipLine.delete({ where: { id: lineId } });
       await retotal(tx, ctx.companyId, line.payslipId);
       // Removing a calculated line is a deliberate override; recalculating would restore it.
-      if (!line.code.startsWith("S")) await markStale(tx, ctx.companyId, id);
+      if (!line.code.startsWith("S")) await clearCalculation(tx, ctx.companyId, id);
       await audit(tx, ctx, "Action", `payroll ${run.number}`, `Removed ${line.code}`);
     }),
 
@@ -295,13 +291,34 @@ export const runsService = {
       const run = await loadOpen(tx, ctx.companyId, id);
       if (!run.payslips.length) throw AppError.badRequest("Add employees first.");
       await calculateRun(tx, ctx.companyId, run);
-      await audit(tx, ctx, "Action", `payroll ${run.number}`, "Calculated payroll");
+      await audit(tx, ctx, "Action", `payroll ${run.number}`, "Calculated payroll deductions");
+    }),
+
+  removeCalculation: (ctx: Ctx, id: string) =>
+    withTenant(ctx.companyId, async (tx) => {
+      const run = await loadOpen(tx, ctx.companyId, id);
+      if (!run.calculatedAt) throw AppError.conflict("This payroll has not been calculated.");
+      await clearCalculation(tx, ctx.companyId, id);
+      await audit(tx, ctx, "Action", `payroll ${run.number}`, "Removed calculated deductions");
     }),
 
   approve: (ctx: Ctx, id: string) =>
     withTenant(ctx.companyId, async (tx) => {
       const run = await loadOpen(tx, ctx.companyId, id);
-      if (!run.payslips.length || !run.calculatedAt) throw AppError.conflict("Calculate the payroll before approving it.");
+      // Deliberately stricter than the original product, which approves a payroll with no employees.
+      if (!run.payslips.length) throw AppError.conflict("Add employees before approving the payroll.");
+      if (!run.calculatedAt) throw AppError.conflict("Calculate the payroll before approving it.");
+      const named = (slips: typeof run.payslips) => {
+        const names = slips.map((p) => (p.snapshot as { name: string }).name);
+        return `${names.slice(0, 5).join(", ")}${names.length > 5 ? ` and ${names.length - 5} more` : ""}`;
+      };
+      const negative = run.payslips.filter((p) => new Decimal(p.net.toString()).lt(0));
+      if (negative.length) throw AppError.conflict(`Net salary is negative for ${named(negative)}.`);
+      const incomplete = run.payslips.filter((p) => (p.snapshot as { incomplete?: string[] }).incomplete?.length);
+      if (incomplete.length) {
+        const reasons = [...new Set(incomplete.flatMap((p) => (p.snapshot as { incomplete: string[] }).incomplete))];
+        throw AppError.conflict(`The calculation is incomplete for ${named(incomplete)}: ${reasons.join(" ")}`);
+      }
       const loanIds = new Set<string>();
       for (const slip of run.payslips) {
         for (const line of slip.lines) {
@@ -331,13 +348,14 @@ export const runsService = {
       await repo.lock(tx, ctx.companyId, id);
       const run = await load(tx, ctx.companyId, id);
       if (run.status !== "APPROVED") throw AppError.conflict("Only an approved payroll can be reopened.");
-      const blocking = await tx.payrollRun.findFirst({
-        where: { companyId: ctx.companyId, OR: [{ status: "OPEN" }, { month: { gt: run.month } }] },
-      });
-      if (blocking) throw AppError.conflict("Only the latest payroll can be reopened, and no other payroll may be open.");
+      if (await reopenBlocker(tx, ctx.companyId, run.month)) throw AppError.conflict("Only the latest payroll can be reopened, and no other payroll may be open.");
       const repayments = await tx.loanRepayment.findMany({ where: { companyId: ctx.companyId, runId: id } });
+      // Only loans this money had paid off become active again; one closed by hand stays closed.
+      const paidOff = (await tx.loan.findMany({
+        where: { companyId: ctx.companyId, id: { in: repayments.map((r) => r.loanId) } }, include: { repayments: true },
+      })).filter((l) => outstanding(l).lte(0)).map((l) => l.id);
       await tx.loanRepayment.deleteMany({ where: { companyId: ctx.companyId, runId: id } });
-      await tx.loan.updateMany({ where: { companyId: ctx.companyId, id: { in: repayments.map((r) => r.loanId) } }, data: { status: "ACTIVE" } });
+      await tx.loan.updateMany({ where: { companyId: ctx.companyId, id: { in: paidOff } }, data: { status: "ACTIVE" } });
       await tx.advance.updateMany({ where: { companyId: ctx.companyId, recoveredRunId: id }, data: { recoveredRunId: null } });
       await tx.payrollRun.update({ where: { companyId_id: { companyId: ctx.companyId, id } }, data: { status: "OPEN", approvedAt: null } });
       await audit(tx, ctx, "Action", `payroll ${run.number}`, "Reopened payroll");

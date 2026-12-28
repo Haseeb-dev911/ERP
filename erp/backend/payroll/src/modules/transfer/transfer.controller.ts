@@ -1,7 +1,7 @@
 import type { Response } from "express";
 import { handle, idParam, parse, send } from "../../../../src/shared/http";
 import { transferService as service } from "./transfer.service";
-import { bulkSchema, filterQuery, importSchema, leaveImportSchema, templateQuery } from "./transfer.validation";
+import { bulkSchema, filterQuery, holdersQuery, importSchema, leaveImportSchema, templateQuery } from "./transfer.validation";
 
 const xlsx = (res: Response, file: Buffer, name: string) => res.attachment(name).send(file);
 
@@ -11,6 +11,11 @@ export const componentTemplate = handle(async (req, res) => {
   const { componentIds, ...filter } = parse(templateQuery, req.query);
   xlsx(res, await service.componentTemplate(req.ctx!, componentIds, filter), "components-template.xlsx");
 });
+export const runComponentTemplate = handle(async (req, res) => {
+  const { componentIds, ...filter } = parse(templateQuery, req.query);
+  xlsx(res, await service.componentTemplate(req.ctx!, componentIds, filter, idParam(req)), "components-template.xlsx");
+});
+export const holders = handle(async (req, res) => send(res, await service.holders(req.ctx!, parse(holdersQuery, req.query).componentId)));
 export const importComponents = handle(async (req, res) => send(res, await service.importComponents(req.ctx!, parse(importSchema, req.body)), "Imported."));
 export const importRunComponents = handle(async (req, res) =>
   send(res, await service.importComponents(req.ctx!, parse(importSchema, req.body), idParam(req)), "Imported."));

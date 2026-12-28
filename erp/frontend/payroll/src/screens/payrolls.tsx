@@ -1,14 +1,16 @@
 "use client";
 import Link from "next/link";
 import { useState } from "react";
+import { toast } from "sonner";
+import { askConfirm } from "@/components/confirm";
 import { FormModal } from "@/components/form";
 import { Badge, DataTable, DownloadButton, PageHeader } from "@/components/ui";
 import { money, monthName, today } from "@/lib/format";
 import { useAct } from "@/lib/query";
-import { useCan, useCompany, useList, type Run } from "../lib";
+import { useCompany, useList, type Run } from "../lib";
+import { deletePayroll } from "../payroll/delete-payroll";
 
 export function Payrolls() {
-  const can = useCan();
   const { api, page } = useCompany();
   const runs = useList<Run>("runs");
   const act = useAct();
@@ -28,8 +30,8 @@ export function Payrolls() {
           <option value="">All tax years</option>
           {years.map((y) => <option key={y} value={y}>{y}–{y + 1}</option>)}
         </select>
-        {can("calculation.export") && <DownloadButton path={`${api}/runs/export`} fileName="payrolls.xlsx">Export Excel</DownloadButton>}
-        {can("calculation.add") && <button className="btn btn-primary" disabled={open} onClick={() => setAdding(true)}>New payroll</button>}
+        {<DownloadButton path={`${api}/runs/export`} fileName="payrolls.xlsx">Export Excel</DownloadButton>}
+        {<button className="btn btn-primary" onClick={() => (open ? toast.error("Another payroll is open, first approve to create new payroll.") : setAdding(true))}>New payroll</button>}
       </PageHeader>
       <DataTable source={{ ...runs, data }} empty="No payrolls yet." search={(r) => monthName(r.month)} columns={[
         { head: "No.", cell: (r) => r.number },
@@ -40,8 +42,8 @@ export function Payrolls() {
         { head: "Employer cost", num: true, cell: (r) => money(r.employerCost) },
         { head: "Net pay", num: true, cell: (r) => money(r.net) },
         { head: "Status", cell: (r) => <Badge value={r.status} /> },
-        { head: "", cell: (r) => r.status === "OPEN" && can("calculation.delete") && (
-          <button className="link link-danger" onClick={() => confirm("Delete this payroll?") && act(`${api}/runs/${r.id}`, "DELETE", undefined, "Payroll deleted.")}>Delete</button>
+        { head: "", cell: (r) => r.status === "OPEN" && (
+          <button className="link link-danger" onClick={() => askConfirm(deletePayroll(() => act(`${api}/runs/${r.id}`, "DELETE", undefined, "Payroll deleted.")))}>Delete</button>
         ) },
       ]} />
       {adding && (

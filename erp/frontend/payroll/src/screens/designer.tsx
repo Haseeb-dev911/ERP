@@ -3,10 +3,16 @@ import Link from "next/link";
 import { useParams } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
+import { DraftNotice } from "@/components/draft-notice";
+import { Box, controlProps, RequiredNote } from "@/components/field";
+import { Drafted, useSend } from "@/components/form";
 import { PageHeader } from "@/components/ui";
 import { apiFile } from "@/lib/api";
-import { errorText, useAct, useGet } from "@/lib/query";
-import { useCan, useCompany, useList } from "../lib";
+import { errorText, useGet } from "@/lib/query";
+import type { FormDraft } from "@/lib/use-draft";
+import { serverErrors, useErrors } from "@/lib/use-errors";
+import { problem } from "@/lib/validation";
+import { useCompany, useList } from "../lib";
 
 type Zone = "left" | "center" | "right";
 interface Row { key: string; show: boolean; zone?: Zone }
@@ -28,9 +34,14 @@ const TABS = ["Style", "Header & footer", "Document header", "Summary"] as const
 export function Designer() {
   const { api } = useCompany();
   const { templateId } = useParams<{ templateId: string }>();
-  const q = useGet<{ id: string; name: string; settings: Settings }>(`${api}/print-templates/${templateId}`);
-  if (!q.data) return <p className="muted">{q.error?.message ?? "Loading…"}</p>;
-  return <Editor key={q.data.id} id={q.data.id} name={q.data.name} saved={q.data.settings} />;
+  const q = useGet<{ id: string; name: string; settings: Settings }>(`${api}/print-templates/${templateId}`, true, { fresh: true });
+  const template = q.data;
+  if (!template || !q.isFetchedAfterMount) return <p className="muted">{q.error?.message ?? "Loading…"}</p>;
+  return (
+    <Drafted<Settings> key={template.id} form={`${api}/print-templates/${template.id}`} initial={template.settings}>
+      {(draft, saved) => <Editor id={template.id} name={template.name} saved={saved} draft={draft} />}
+    </Drafted>
+  );
 }
 
 /** Reorder by dragging, or with the arrow buttons. */
@@ -62,12 +73,14 @@ function Rows({ rows, zones, onChange }: { rows: Row[]; zones?: boolean; onChang
   );
 }
 
-function Editor({ id, name, saved }: { id: string; name: string; saved: Settings }) {
+function Editor({ id, name, saved, draft }: { id: string; name: string; saved: Settings; draft: FormDraft<Settings> }) {
   const { api, page } = useCompany();
-  const can = useCan();
-  const act = useAct();
+  const send = useSend();
+  const { errors, check: valid, show, clear } = useErrors();
   const signatures = useList<{ id: string; name: string; active: boolean }>("signatures");
-  const [s, setS] = useState(saved);
+  const [s, setS] = useState(draft.value);
+  const { save: keep } = draft;
+  useEffect(() => keep(s), [s, keep]);
   const [tab, setTab] = useState<(typeof TABS)[number]>("Style");
   const [preview, setPreview] = useState("");
   const set = <K extends keyof Settings>(key: K, value: Settings[K]) => setS((v) => ({ ...v, [key]: value }));
@@ -81,13 +94,35 @@ function Editor({ id, name, saved }: { id: string; name: string; saved: Settings
     }
   };
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  useEffect(() => { refresh(saved); }, []);
+  useEffect(() => { refresh(s); }, []);
+
+  const save = async () => {
+    const found = {
+      title: problem({ required: true }, s.title),
+      fontSize: problem({ type: "decimal", required: true, max: 16, check: (v) => (Number(v) < 7 ? "Use 7 to 16." : undefined) }, s.fontSize),
+      ...Object.fromEntries(Object.entries(s.margins).map(([side, v]) =>
+        [`margins.${side}`, problem({ type: "decimal", required: true, max: 50, check: (x) => (Number(x) < 5 ? "Use 5 to 50." : undefined) }, v)])),
+    };
+    // The invalid fields are on the Style tab.
+    if (Object.values(found).some(Boolean)) setTab("Style");
+    if (!valid(found)) return;
+    try {
+      await send(`${api}/print-templates/${id}`, "PUT", { settings: s }, "Design saved.");
+      draft.commit(s);
+    } catch (e) {
+      const fields = Object.fromEntries(Object.entries(serverErrors(e)).map(([k, v]) => [k.replace(/^settings\./, ""), v]));
+      if (Object.keys(fields).length) show(fields);
+      else toast.error(errorText(e));
+    }
+  };
 
   const check = (key: "pageNumbers" | "headerEveryPage" | "footerLastPage" | "footerEveryPage" | "showNet" | "showEmployer", label: string) => (
     <label className="flex items-center gap-2"><input type="checkbox" checked={s[key]} onChange={(e) => set(key, e.target.checked)} />{label}</label>
   );
-  const input = (label: string, value: string | number, onChange: (v: string) => void, type = "text") => (
-    <label><span className="label">{label}</span><input className="input" type={type} value={value} onChange={(e) => onChange(e.target.value)} /></label>
+  const input = (label: string, value: string | number, onChange: (v: string) => void, type = "text", field = label, required = false) => (
+    <Box id={field} label={label} required={required} error={errors[field]}>
+      <input className="input" type={type} value={value} onChange={(e) => onChange(e.target.value)} {...controlProps(field, errors[field], required)} />
+    </Box>
   );
   const choose = (label: string, key: "pageSize" | "orientation", values: string[]) => (
     <label><span className="label">{label}</span><select className="input" value={s[key]} onChange={(e) => set(key, e.target.value)}>{values.map((v) => <option key={v}>{v}</option>)}</select></label>
@@ -97,27 +132,29 @@ function Editor({ id, name, saved }: { id: string; name: string; saved: Settings
     <>
       <Link className="link" href={`${page}/printing`}>← Payslip design</Link>
       <PageHeader title={name}>
-        <button className="btn" onClick={() => setS(saved)}>Undo changes</button>
-        {can("printing.preview") && <button className="btn" onClick={() => refresh(s)}>Refresh preview</button>}
-        {can("printing.design") && <button className="btn btn-primary" onClick={() => act(`${api}/print-templates/${id}`, "PUT", { settings: s }, "Design saved.")}>Save design</button>}
+        <button className="btn" onClick={() => { draft.discard(); setS(saved); clear(); }}>Undo changes</button>
+        {<button className="btn" onClick={() => refresh(s)}>Refresh preview</button>}
+        <button className="btn btn-primary" onClick={save}>Save design</button>
       </PageHeader>
+      <DraftNotice show={draft.restored} outdated={draft.outdated} className="mb-3" onDiscard={() => { draft.discard(); setS(saved); clear(); void refresh(saved); }} />
       <div className="grid gap-4 xl:grid-cols-2">
         <div>
           <div className="mb-3 flex flex-wrap gap-2">{TABS.map((t) => <button key={t} className={`btn ${tab === t ? "btn-primary" : ""}`} onClick={() => setTab(t)}>{t}</button>)}</div>
           <div className="card space-y-3 p-4">
             {tab === "Style" && (
               <div className="grid gap-3 sm:grid-cols-2">
-                {input("Title", s.title, (v) => set("title", v))}
-                {input("Base font size", s.fontSize, (v) => set("fontSize", v), "number")}
+                {input("Title", s.title, (v) => set("title", v), "text", "title", true)}
+                {input("Base font size", s.fontSize, (v) => set("fontSize", v), "number", "fontSize", true)}
                 {choose("Page size", "pageSize", ["A4", "A5", "LETTER", "LEGAL"])}
                 {choose("Orientation", "orientation", ["portrait", "landscape"])}
-                {(["top", "bottom", "left", "right"] as const).map((side) => <div key={side}>{input(`${side} margin (mm)`, s.margins[side], (v) => set("margins", { ...s.margins, [side]: v }), "number")}</div>)}
+                {(["top", "bottom", "left", "right"] as const).map((side) => <div key={side}>{input(`${side} margin (mm)`, s.margins[side], (v) => set("margins", { ...s.margins, [side]: v }), "number", `margins.${side}`, true)}</div>)}
                 {input("Text colour", s.textColor, (v) => set("textColor", v), "color")}
                 {input("Table header colour", s.headerColor, (v) => set("headerColor", v), "color")}
                 {check("pageNumbers", "Page numbers")}
                 {check("headerEveryPage", "Header on every page")}
                 {check("footerLastPage", "Footer on last page")}
                 {check("footerEveryPage", "Footer on every page")}
+                <RequiredNote className="sm:col-span-2" />
               </div>
             )}
             {tab === "Header & footer" && (

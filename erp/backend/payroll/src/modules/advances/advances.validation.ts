@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { date, decimal, optional } from "../../../../src/shared/validation";
+import { amount, date, optional } from "../../../../src/shared/validation";
 
 export const updateSchema = z.strictObject({
   employeeId: z.uuid("Select an employee."),
@@ -7,7 +7,7 @@ export const updateSchema = z.strictObject({
   bankAccountId: z.uuid("Select a bank account."),
   transactionDate: date,
   payrollDate: date,
-  amount: decimal.refine((v) => Number(v) > 0, "Must be more than zero."),
+  amount: amount.refine((v) => Number(v) > 0, "Must be more than zero."),
   reference: optional(60),
   description: optional(300),
 });
@@ -20,7 +20,7 @@ export const batchSchema = z.strictObject({
     .array(z.strictObject({
       employeeId: z.uuid("Select an employee."),
       accountId: z.uuid("Select an account."),
-      amount: decimal.refine((v) => Number(v) > 0, "Must be more than zero."),
+      amount: amount.refine((v) => Number(v) > 0, "Must be more than zero."),
       reference: optional(60),
       description: optional(300),
     }))

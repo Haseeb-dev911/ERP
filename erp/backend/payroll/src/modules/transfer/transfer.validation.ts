@@ -10,8 +10,10 @@ export const bulkSchema = z
     employeeIds: z.array(z.uuid()).min(1, "Select at least one employee.").max(5000),
     unit: z.union([decimal, z.literal("")]).optional(),
     rate: z.union([decimal, z.literal("")]).optional(),
+    /** Figures for particular employees, in place of the shared unit and rate. */
+    values: z.record(z.uuid(), z.strictObject({ unit: decimal, rate: decimal })).optional(),
   })
-  .refine((v) => v.action === "delete" || (v.unit && v.rate), { path: ["rate"], message: "Enter the unit and rate." });
+  .refine((v) => v.action === "delete" || v.employeeIds.every((id) => v.values?.[id] || (v.unit && v.rate)), { path: ["rate"], message: "Enter the unit and rate." });
 export type Bulk = z.output<typeof bulkSchema>;
 
 export const importSchema = uploadSchema;
@@ -21,4 +23,5 @@ export const templateQuery = z.object({
   departmentId: z.uuid().optional(),
   designationId: z.uuid().optional(),
 });
+export const holdersQuery = z.object({ componentId: z.uuid() });
 export const filterQuery = z.object({ departmentId: z.uuid().optional(), designationId: z.uuid().optional() });

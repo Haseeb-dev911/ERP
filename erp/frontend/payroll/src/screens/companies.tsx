@@ -1,34 +1,49 @@
 "use client";
+import { ArrowRight, Building2, LogOut, Plus } from "lucide-react";
 import Link from "next/link";
-import { useRouter } from "next/navigation";
 import { useState } from "react";
-import { useQueryClient } from "@tanstack/react-query";
 import { FormModal } from "@/components/form";
+import SpotlightCard from "@/components/reactbits/SpotlightCard";
+import { ThemeToggle, useTheme } from "@/components/theme";
 import { PageHeader } from "@/components/ui";
-import { api } from "@/lib/api";
+import { authService } from "@/features/auth/services/auth-service";
 import { useGet } from "@/lib/query";
 import type { Company } from "../lib";
 
 export function Companies() {
   const companies = useGet<Company[]>("/companies");
   const [adding, setAdding] = useState(false);
-  const router = useRouter();
-  const client = useQueryClient();
+  const theme = useTheme();
+  const signOut = async () => {
+    await authService.logout();
+    // A full page load drops every cached record, so the next person to sign in starts clean.
+    window.location.assign("/login");
+  };
   return (
-    <main className="mx-auto max-w-2xl p-6">
+    <main className="enter mx-auto max-w-3xl p-6 pt-12">
+      <div className="mb-8 flex justify-end gap-2"><ThemeToggle /><button className="btn" onClick={signOut}><LogOut size={14} />Sign out</button></div>
       <PageHeader title="Payroll companies" hint="Each company keeps its own employees, rates and payrolls.">
-        <button className="btn" onClick={async () => { await api("/auth/logout", "POST").catch(() => null); client.clear(); router.push("/login"); }}>Sign out</button>
-        <button className="btn btn-primary" onClick={() => setAdding(true)}>New company</button>
+        <button className="btn btn-primary" onClick={() => setAdding(true)}><Plus size={15} />New company</button>
       </PageHeader>
-      {companies.isLoading && <p className="muted">Loading…</p>}
+      {companies.isLoading && <div className="skeleton h-24" />}
       {companies.error && <p className="error">{companies.error.message}</p>}
-      {companies.data?.length === 0 && <p className="card muted p-6 text-center">Create your first company to start payroll.</p>}
-      <ul className="space-y-2">
-        {companies.data?.map((c) => (
-          <li key={c.id}><Link href={`/payroll/${c.id}`} className="card block p-4 font-semibold">{c.name}</Link></li>
+      {companies.data?.length === 0 && <div className="card muted grid place-items-center gap-2 p-10"><Building2 size={28} />Create your first company to start payroll.</div>}
+      <ul className="grid gap-4 sm:grid-cols-2">
+        {companies.data?.map((c, i) => (
+          <li key={c.id} className="enter" style={{ animationDelay: `${i * 60}ms` }}>
+            <Link href={`/payroll/${c.id}`} className="group block">
+              <SpotlightCard theme={theme} spotlightColor="#7B6CFF" className="card card-hover !rounded-2xl !p-5" style={{ background: "var(--surface)", borderColor: "var(--line)" }}>
+                <div className="flex items-center gap-3">
+                  <span className="grid size-11 place-items-center rounded-xl text-lg font-bold" style={{ background: "var(--accent-soft)", color: "var(--accent)" }}>{c.name.charAt(0).toUpperCase()}</span>
+                  <span className="min-w-0 flex-1"><span className="block truncate font-bold">{c.name}</span><span className="muted text-xs">Open payroll</span></span>
+                  <ArrowRight size={17} className="muted transition group-hover:translate-x-1" />
+                </div>
+              </SpotlightCard>
+            </Link>
+          </li>
         ))}
       </ul>
-      {adding && <FormModal title="New company" path="/companies" fields={[{ name: "name", label: "Company name", required: true, wide: true }]} onClose={() => setAdding(false)} />}
+      {adding && <FormModal title="New company" path="/companies" fields={[{ name: "name", label: "Company name", required: true, minLength: 2, wide: true }]} onClose={() => setAdding(false)} />}
     </main>
   );
 }

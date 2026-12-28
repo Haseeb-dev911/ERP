@@ -1,10 +1,12 @@
 "use client";
+import { askConfirm } from "@/components/confirm";
 import { useState } from "react";
 import { FormModal } from "@/components/form";
 import { Badge, DataTable, Modal, PageHeader } from "@/components/ui";
 import { day, fullName, money, sumCents, today, trim } from "@/lib/format";
 import { useAct } from "@/lib/query";
-import { accountOptions, options, useCan, useCompany, useList, type Account, type Employee, type Loan } from "../lib";
+import { plainNumber } from "@/lib/validation";
+import { accountOptions, options, useCompany, useList, type Account, type Employee, type Loan } from "../lib";
 
 export function Loans() {
   const { api } = useCompany();
@@ -12,14 +14,13 @@ export function Loans() {
   const employees = useList<Employee>("employees");
   const accounts = useList<Account>("accounts");
   const act = useAct();
-  const can = useCan();
   const [editing, setEditing] = useState<{ row?: Loan } | null>(null);
   const [repaying, setRepaying] = useState<Loan | null>(null);
   const [history, setHistory] = useState<Loan | null>(null);
   return (
     <>
       <PageHeader title="Loans" hint="Monthly instalments are deducted when a payroll is approved.">
-        {can("loans.add") && <button className="btn btn-primary" onClick={() => setEditing({})}>New loan</button>}
+        {<button className="btn btn-primary" onClick={() => setEditing({})}>New loan</button>}
       </PageHeader>
       <div className="mb-4 grid gap-3 sm:grid-cols-3">
         {[["Total loans", loans.data?.length ?? 0], ["Active loans", loans.data?.filter((l) => l.status === "ACTIVE").length ?? 0],
@@ -38,10 +39,10 @@ export function Loans() {
         { head: "", cell: (l) => (
           <div className="space-x-3 text-right whitespace-nowrap">
             <button className="link" onClick={() => setHistory(l)}>History</button>
-            {can("loans.edit") && <button className="link" onClick={() => setEditing({ row: l })}>Edit</button>}
-            {l.status === "ACTIVE" && can("loans.repayment") && <button className="link" onClick={() => setRepaying(l)}>Repay</button>}
-            {l.status === "ACTIVE" && can("loans.close") && <button className="link" onClick={() => confirm(`Close ${l.reference}? No more instalments will be deducted.`) && act(`${api}/loans/${l.id}/close`, "POST", undefined, "Loan closed.")}>Close</button>}
-            {!l.repayments.length && can("loans.delete") && <button className="link link-danger" onClick={() => confirm(`Delete ${l.reference}?`) && act(`${api}/loans/${l.id}`, "DELETE", undefined, "Loan deleted.")}>Delete</button>}
+            {<button className="link" onClick={() => setEditing({ row: l })}>Edit</button>}
+            {l.status === "ACTIVE" && <button className="link" onClick={() => setRepaying(l)}>Repay</button>}
+            {l.status === "ACTIVE" && <button className="link" onClick={() => askConfirm({ title: "Close loan?", message: `Close ${l.reference}? No more instalments will be deducted.`, label: "Close loan", run: () => act(`${api}/loans/${l.id}/close`, "POST", undefined, "Loan closed.") })}>Close</button>}
+            {!l.repayments.length && <button className="link link-danger" onClick={() => askConfirm({ title: "Delete loan?", message: `Delete ${l.reference}? This action cannot be undone.`, label: "Delete loan", run: () => act(`${api}/loans/${l.id}`, "DELETE", undefined, "Loan deleted.") })}>Delete</button>}
           </div>
         ) },
       ]} />
@@ -57,9 +58,9 @@ export function Loans() {
             { name: "accountId", label: "Loan account", type: "select", required: true, options: accountOptions(accounts.data) },
             { name: "loanDate", label: "Loan date", type: "date", required: true },
             { name: "startDate", label: "Deductions start", type: "date", required: true },
-            { name: "amount", label: "Loan amount", type: "decimal", required: true },
-            { name: "alreadyRepaid", label: "Already repaid", type: "decimal" },
-            { name: "monthlyDeduction", label: "Monthly instalment", type: "decimal", required: true },
+            { name: "amount", label: "Loan amount", type: "money", required: true, positive: true },
+            { name: "alreadyRepaid", label: "Already repaid", type: "money", check: (v, all) => (Number(v) > Number(plainNumber(all.amount)) ? "Cannot exceed the loan amount." : undefined) },
+            { name: "monthlyDeduction", label: "Monthly instalment", type: "money", required: true, positive: true },
             { name: "notes", label: "Notes", type: "textarea" },
           ]} />
       )}
@@ -67,7 +68,7 @@ export function Loans() {
         <FormModal title={`Repayment · ${repaying.reference}`} path={`${api}/loans/${repaying.id}/repayments`} onClose={() => setRepaying(null)} defaults={{ date: today() }}
           fields={[
             { name: "date", label: "Date", type: "date", required: true },
-            { name: "amount", label: `Amount (balance ${money(repaying.balance)})`, type: "decimal", required: true },
+            { name: "amount", label: `Amount (balance ${money(repaying.balance)})`, type: "money", required: true, positive: true },
             { name: "bankAccountId", label: "Received into", type: "select", required: true, options: accountOptions(accounts.data, true) },
             { name: "reference", label: "Reference" },
             { name: "description", label: "Description", type: "textarea" },

@@ -1,5 +1,6 @@
-import { ForgotPassword } from "@/components/account-forms";
+import { Suspense } from "react";
+import { ForgotPasswordForm } from "@/features/auth/components/forgot-password-form";
 
 export default function Page() {
-  return <ForgotPassword />;
+  return <Suspense><ForgotPasswordForm /></Suspense>;
 }

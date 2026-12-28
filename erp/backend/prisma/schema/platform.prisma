@@ -4,11 +4,6 @@ enum ModuleKey {
   ACCOUNTS
 }
 
-enum UserType {
-  ADMIN
-  USER
-}
-
 model User {
   id           String       @id @default(uuid()) @db.Uuid
   email        String       @unique
@@ -22,7 +17,6 @@ model User {
   tokens       EmailToken[]
   sessions     Session[]
   owned        Company[]
-  memberships  Membership[]
 
   @@map("users")
 }
@@ -34,6 +28,9 @@ model Session {
   tokenHash String    @unique
   expiresAt DateTime  @db.Timestamptz
   revokedAt DateTime? @db.Timestamptz
+  replacedByTokenHash String?
+  userAgent String?
+  ipAddress String?
   createdAt DateTime  @default(now()) @db.Timestamptz
   user      User      @relation(fields: [userId], references: [id], onDelete: Cascade)
 
@@ -51,42 +48,9 @@ model Company {
   business     Json         @default("{}")
   createdAt    DateTime     @default(now()) @db.Timestamptz
   owner        User         @relation(fields: [ownerId], references: [id])
-  memberships  Membership[]
-  roles        Role[]
 
   @@unique([ownerId, module, nameKey])
   @@map("companies")
-}
-
-model Role {
-  id          String       @id @default(uuid()) @db.Uuid
-  companyId   String       @db.Uuid
-  name        String
-  permissions String[]
-  company     Company      @relation(fields: [companyId], references: [id], onDelete: Cascade)
-  memberships Membership[]
-
-  @@unique([companyId, name])
-  @@unique([companyId, id])
-  @@map("roles")
-}
-
-model Membership {
-  id        String   @id @default(uuid()) @db.Uuid
-  companyId String   @db.Uuid
-  userId    String   @db.Uuid
-  userType  UserType @default(USER)
-  roleId    String?  @db.Uuid
-  active    Boolean  @default(true)
-  allowedIps String[] @default([])
-  createdAt DateTime @default(now()) @db.Timestamptz
-  company   Company  @relation(fields: [companyId], references: [id], onDelete: Cascade)
-  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
-  role      Role?    @relation(fields: [roleId], references: [id])
-
-  @@unique([companyId, userId])
-  @@index([userId])
-  @@map("memberships")
 }
 
 model AuditLog {
@@ -107,7 +71,6 @@ model AuditLog {
 enum TokenKind {
   VERIFY
   RESET
-  INVITE
 }
 
 model EmailToken {
@@ -115,6 +78,8 @@ model EmailToken {
   userId    String    @db.Uuid
   kind      TokenKind
   tokenHash String    @unique
+  otpHash   String?
+  attempts  Int       @default(0)
   expiresAt DateTime  @db.Timestamptz
   usedAt    DateTime? @db.Timestamptz
   createdAt DateTime  @default(now()) @db.Timestamptz

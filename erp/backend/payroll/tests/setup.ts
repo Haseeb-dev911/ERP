@@ -8,3 +8,5 @@ process.env.DATABASE_URL = url;
 process.env.NODE_ENV = "test";
 process.env.JWT_ACCESS_SECRET ||= randomBytes(48).toString("hex");
 process.env.CSRF_SECRET ||= randomBytes(48).toString("hex");
+// A separate Redis database, so tests never touch development entries. Cache tests skip without Redis.
+process.env.REDIS_URL = process.env.TEST_REDIS_URL || "redis://127.0.0.1:6379/15";

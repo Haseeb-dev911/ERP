@@ -17,6 +17,8 @@ export const updateLine = handle(async (req, res) =>
 export const removeLine = handle(async (req, res) =>
   send(res, await service.removeLine(req.ctx!, idParam(req), idParam(req, "lineId")), "Removed."));
 export const calculate = handle(async (req, res) => send(res, await service.calculate(req.ctx!, idParam(req)), "Payroll calculated."));
+export const removeCalculation = handle(async (req, res) =>
+  send(res, await service.removeCalculation(req.ctx!, idParam(req)), "Calculated deductions removed."));
 export const approve = handle(async (req, res) => send(res, await service.approve(req.ctx!, idParam(req)), "Payroll approved."));
 export const reopen = handle(async (req, res) => send(res, await service.reopen(req.ctx!, idParam(req)), "Payroll reopened."));
 export const remove = handle(async (req, res) => send(res, await service.remove(req.ctx!, idParam(req)), "Payroll deleted."));

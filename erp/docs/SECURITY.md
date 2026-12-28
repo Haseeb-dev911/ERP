@@ -23,3 +23,7 @@ The table is the target. Not built yet: a frontend CSP, log redaction with Pino,
 Audit: logins, permission and user changes, payroll approve/reopen/delete, salary and bank detail changes, exports. `audit_logs` is append-only: `erp_app` has no UPDATE or DELETE on it.
 
 Do not repeat from PulseFlow: 6-character passwords, a rate-limit bypass header active outside production, required but unused secrets.
+
+## Data held outside the database
+- **Form drafts** (may include CNIC, bank and salary figures): IndexedDB in the user's browser, AES-GCM with a non-extractable key, scoped by user, company, form and record, deleted after 7 days, on successful save or on discard. Forms with a password are never saved. Signing out does not delete them; they are only read back for the same user. This keeps figures out of plain sight on the device and does not protect against script running inside the app.
+- **Redis:** holds lookup lists, including the chart of accounts. It holds no employee records, sessions or credentials. Keep it off public networks, and use a password and TLS (`rediss://`) when it is not on the same machine.

@@ -5,12 +5,12 @@ Modular ERP (Accounts, HR, Payroll). **Payroll is the only module built.** HR an
 ## Run it
 Needs Node.js and PostgreSQL.
 
-1. `npm install`
-2. Copy `erp/backend/.env.example` to `erp/backend/.env` and `erp/frontend/.env.example` to `erp/frontend/.env.local`. Database URLs need the password: `postgresql://postgres:PASSWORD@localhost:5432/ERP`.
-3. `npm run secrets` (fills empty JWT and CSRF secrets)
-4. `npm run db:migration`
-5. `npm run dev`, then open http://localhost:3000
+`backend` and `frontend` install and run on their own.
 
-Tests: `npm run db:migration:test`, then `npm test` (uses the test database only).
+1. Copy `erp/backend/.env.example` to `erp/backend/.env` and `erp/frontend/.env.example` to `erp/frontend/.env.local`. Database URLs need the password: `postgresql://postgres:PASSWORD@localhost:5432/ERP`.
+2. In `erp/backend`: `npm install`, `npm run secrets`, `npm run db:migration`, `npm run dev`.
+3. In `erp/frontend`, in a second terminal: `npm install`, `npm run dev`, then open http://localhost:3000.
+
+Tests, in `erp/backend`: `npm run db:migration:test`, then `npm test` (test database only).
 
 Start with [docs/AI_CONTEXT.md](erp/docs/AI_CONTEXT.md). What works and what is missing: [Payroll status](erp/backend/payroll/docs/STATUS.md).

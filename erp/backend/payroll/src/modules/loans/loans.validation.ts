@@ -1,7 +1,7 @@
 import { z } from "zod";
-import { date, decimal, optional } from "../../../../src/shared/validation";
+import { amount, date, decimal, optional } from "../../../../src/shared/validation";
 
-const money = decimal.refine((v) => Number(v) > 0, "Must be more than zero.");
+const money = amount.refine((v) => Number(v) > 0, "Must be more than zero.");
 
 export const loanSchema = z
   .strictObject({
@@ -10,7 +10,7 @@ export const loanSchema = z
     loanDate: date,
     startDate: date,
     amount: money,
-    alreadyRepaid: decimal.default("0"),
+    alreadyRepaid: amount.default("0"),
     monthlyDeduction: money,
     notes: optional(500),
   })

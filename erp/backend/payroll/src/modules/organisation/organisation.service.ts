@@ -1,4 +1,5 @@
 import { withTenant } from "../../../../src/database/prisma";
+import { cache, companyScope, TTL } from "../../../../src/infrastructure/cache/cache.service";
 import { audit } from "../../../../src/shared/audit";
 import type { Ctx } from "../../../../src/shared/http";
 import { nextCode } from "../../setup";
@@ -8,8 +9,10 @@ const prefix = { department: "DP", designation: "DG" };
 
 export const organisationService = {
   list: (ctx: Ctx, kind: Kind) =>
-    withTenant(ctx.companyId, async (tx) =>
-      (await repo.list(tx, kind, ctx.companyId)).map(({ _count, ...r }) => ({ ...r, employees: _count.employees }))
+    cache.wrap(companyScope(ctx.companyId), kind, TTL.list, () =>
+      withTenant(ctx.companyId, async (tx) =>
+        (await repo.list(tx, kind, ctx.companyId)).map(({ _count, ...r }) => ({ ...r, employees: _count.employees }))
+      )
     ),
   create: (ctx: Ctx, kind: Kind, name: string) =>
     withTenant(ctx.companyId, async (tx) => {

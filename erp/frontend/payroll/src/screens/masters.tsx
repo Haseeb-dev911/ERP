@@ -1,16 +1,16 @@
 "use client";
+import { askConfirm } from "@/components/confirm";
 import { useState } from "react";
 import { FormModal, type FieldDef } from "@/components/form";
 import { Badge, DataTable, DownloadButton, PageHeader, type Column } from "@/components/ui";
 import { useAct } from "@/lib/query";
-import { accountOptions, useCan, useCompany, useList, type Account, type Component, type Master } from "../lib";
+import { accountOptions, useCompany, useList, type Account, type Component, type Master } from "../lib";
 
 const activeField: FieldDef = { name: "active", label: "Active", type: "checkbox" };
 const status = (active: boolean) => <Badge value={active ? "ACTIVE" : "INACTIVE"} />;
 
 export function Organisation({ kind }: { kind: "departments" | "designations" }) {
   const { api } = useCompany();
-  const can = useCan();
   const rows = useList<Master>(kind);
   const act = useAct();
   const [form, setForm] = useState<{ row?: Master } | null>(null);
@@ -18,7 +18,7 @@ export function Organisation({ kind }: { kind: "departments" | "designations" })
   const title = kind.charAt(0).toUpperCase() + kind.slice(1);
   return (
     <>
-      <PageHeader title={title}>{can(`${kind}.add`) && <button className="btn btn-primary" onClick={() => setForm({})}>New {noun}</button>}</PageHeader>
+      <PageHeader title={title}>{<button className="btn btn-primary" onClick={() => setForm({})}>New {noun}</button>}</PageHeader>
       <DataTable source={rows} empty={`No ${kind} yet.`} search={(r) => `${r.code} ${r.name}`} columns={[
         { head: "Code", cell: (r) => r.code },
         { head: "Name", cell: (r) => r.name },
@@ -26,8 +26,8 @@ export function Organisation({ kind }: { kind: "departments" | "designations" })
         { head: "Status", cell: (r) => status(r.active) },
         { head: "", cell: (r) => (
           <div className="space-x-3 text-right">
-            {can(`${kind}.edit`) && <button className="link" onClick={() => setForm({ row: r })}>Edit</button>}
-            {!r.employees && can(`${kind}.delete`) && <button className="link link-danger" onClick={() => confirm(`Delete ${r.name}?`) && act(`${api}/${kind}/${r.id}`, "DELETE", undefined, "Deleted.")}>Delete</button>}
+            {<button className="link" onClick={() => setForm({ row: r })}>Edit</button>}
+            {!r.employees && <button className="link link-danger" onClick={() => askConfirm({ title: `Delete ${noun}?`, message: `Delete ${r.name}? This action cannot be undone.`, label: "Delete", run: () => act(`${api}/${kind}/${r.id}`, "DELETE", undefined, "Deleted.") })}>Delete</button>}
           </div>
         ) },
       ]} />
@@ -42,7 +42,6 @@ export function Organisation({ kind }: { kind: "departments" | "designations" })
 
 export function Accounts() {
   const { api } = useCompany();
-  const can = useCan();
   const [filter, setFilter] = useState("");
   const rows = useList<Account>("accounts");
   const [form, setForm] = useState<{ row?: Account } | null>(null);
@@ -52,22 +51,22 @@ export function Accounts() {
         <select className="input !w-36" aria-label="Status" value={filter} onChange={(e) => setFilter(e.target.value)}>
           <option value="">All statuses</option><option value="true">Active</option><option value="false">Inactive</option>
         </select>
-        {can("accounts.export") && <DownloadButton path={`${api}/accounts/export`} fileName="chart-of-accounts.xlsx">Export Excel</DownloadButton>}
+        {<DownloadButton path={`${api}/accounts/export`} fileName="chart-of-accounts.xlsx">Export Excel</DownloadButton>}
         <button className="btn" disabled title="Available when the Accounts module is built">Link &amp; Sync</button>
-        {can("accounts.add") && <button className="btn btn-primary" onClick={() => setForm({})}>New account</button>}
+        {<button className="btn btn-primary" onClick={() => setForm({})}>New account</button>}
       </PageHeader>
       <DataTable source={{ ...rows, data: rows.data?.filter((a) => !filter || String(a.active) === filter) }} empty="No accounts yet." search={(a) => `${a.number} ${a.name}`} columns={[
         { head: "Number", cell: (r) => r.number },
         { head: "Name", cell: (r) => r.name },
         { head: "Type", cell: (r) => (r.isBank ? "Bank / cash" : "Nominal") },
         { head: "Status", cell: (r) => status(r.active) },
-        { head: "", cell: (r) => can("accounts.edit") && <button className="link" onClick={() => setForm({ row: r })}>Edit</button> },
+        { head: "", cell: (r) => <button className="link" onClick={() => setForm({ row: r })}>Edit</button> },
       ]} />
       {form && (
         <FormModal title={form.row ? `Edit account ${form.row.number}` : "New account"} onClose={() => setForm(null)} defaults={form.row}
           path={`${api}/accounts${form.row ? `/${form.row.id}` : ""}`} method={form.row ? "PATCH" : "POST"}
           fields={[
-            ...(form.row ? [] : [{ name: "number", label: "Account number", required: true } as FieldDef]),
+            ...(form.row ? [] : [{ name: "number", label: "Account number", required: true, check: (v: string) => (/^\d{3,10}$/.test(v) ? undefined : "Use 3 to 10 digits.") } as FieldDef]),
             { name: "name", label: "Name", required: true },
             { name: "isBank", label: "Bank or cash account", type: "checkbox" },
             ...(form.row ? [activeField] : []),
@@ -81,7 +80,6 @@ const KINDS = [["EARNING", "Earnings"], ["DEDUCTION", "Deductions"], ["SYSTEM", 
 
 export function Components() {
   const { api } = useCompany();
-  const can = useCan();
   const rows = useList<Component>("components");
   const accounts = useList<Account>("accounts");
   const [tab, setTab] = useState<Component["kind"]>("EARNING");
@@ -98,13 +96,13 @@ export function Components() {
     { head: "Social security", cell: (c) => yes(c.socialSecurity) },
     { head: "EOBI", cell: (c) => yes(c.eobi) },
     { head: "Status", cell: (c) => status(c.active) },
-    { head: "", cell: (c) => can(`${resource}.edit`) && <button className="link" onClick={() => setForm({ row: c })}>Edit</button> },
+    { head: "", cell: (c) => <button className="link" onClick={() => setForm({ row: c })}>Edit</button> },
   ];
   const editingSystem = form?.row?.kind === "SYSTEM";
   return (
     <>
       <PageHeader title="Salary components" hint="Tick the bases each component counts towards.">
-        {!system && can(`${resource}.add`) && <button className="btn btn-primary" onClick={() => setForm({})}>New {tab === "EARNING" ? "earning" : "deduction"}</button>}
+        {!system && <button className="btn btn-primary" onClick={() => setForm({})}>New {tab === "EARNING" ? "earning" : "deduction"}</button>}
       </PageHeader>
       <div className="mb-3 flex gap-2">
         {KINDS.map(([kind, label]) => <button key={kind} className={`btn ${tab === kind ? "btn-primary" : ""}`} onClick={() => setTab(kind)}>{label}</button>)}

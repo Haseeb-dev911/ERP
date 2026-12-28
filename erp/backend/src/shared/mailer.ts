@@ -2,7 +2,7 @@ import nodemailer from "nodemailer";
 import { env, isProd } from "../config/env";
 import { AppError } from "./errors";
 
-export interface Mail { to: string; subject: string; text: string }
+export interface Mail { to: string; subject: string; text: string; html?: string }
 
 /** Tests read sent mail from here; nothing leaves the machine under NODE_ENV=test. */
 export const outbox: Mail[] = [];

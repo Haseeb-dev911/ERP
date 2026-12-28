@@ -1,20 +1,18 @@
 import { Router } from "express";
-import { rateLimit } from "express-rate-limit";
-import { env } from "../../config/env";
 import { authenticate } from "../../middleware/authenticate";
-import { acceptInvite, forgotPassword, login, logout, me, refresh, register, resendVerification, resetPassword, verifyEmail } from "./auth.controller";
-
-const limiter = rateLimit({ windowMs: 15 * 60 * 1000, limit: env.NODE_ENV === "test" ? 1000 : 30, standardHeaders: "draft-8", legacyHeaders: false,
-  message: { success: false, message: "Too many attempts. Try again later.", code: "RATE_LIMITED" } });
+import { authRateLimiter, passwordResetRateLimiter } from "../../middleware/rate-limit";
+import * as c from "./auth.controller";
 
 export const authRouter = Router();
-authRouter.post("/register", limiter, register);
-authRouter.post("/login", limiter, login);
-authRouter.post("/verify-email", limiter, verifyEmail);
-authRouter.post("/resend-verification", limiter, resendVerification);
-authRouter.post("/forgot-password", limiter, forgotPassword);
-authRouter.post("/reset-password", limiter, resetPassword);
-authRouter.post("/accept-invite", limiter, acceptInvite);
-authRouter.post("/refresh", refresh);
-authRouter.post("/logout", logout);
-authRouter.get("/me", authenticate, me);
+authRouter.get("/csrf", c.getCsrf);
+authRouter.post("/signup", authRateLimiter, c.signup);
+authRouter.post("/verify-email", authRateLimiter, c.verifyEmail);
+authRouter.post("/resend-verification", authRateLimiter, c.resendVerification);
+authRouter.post("/login", authRateLimiter, c.login);
+authRouter.post("/refresh", c.refresh);
+authRouter.post("/logout", c.logout);
+authRouter.post("/logout-all", authenticate, c.logoutAll);
+authRouter.get("/me", authenticate, c.me);
+authRouter.post("/forgot-password", passwordResetRateLimiter, c.forgotPassword);
+authRouter.post("/reset-password", passwordResetRateLimiter, c.resetPassword);
+authRouter.post("/change-password", authenticate, c.changePassword);

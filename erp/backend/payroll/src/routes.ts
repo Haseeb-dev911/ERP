@@ -1,7 +1,8 @@
 import { Router } from "express";
 import { authenticate } from "../../src/middleware/authenticate";
 import { companyContext } from "../../src/middleware/company-context";
-import { accessRouter } from "./modules/access/access.routes";
+import { invalidateCacheOnWrite } from "../../src/middleware/invalidate-cache";
+import { companyScope } from "../../src/infrastructure/cache/cache.service";
 import { businessRouter } from "./modules/business/business.routes";
 import { printingRouter } from "./modules/printing/printing.routes";
 import { transferRouter } from "./modules/transfer/transfer.routes";
@@ -18,8 +19,8 @@ import { runsRouter } from "./modules/runs/runs.routes";
 
 export const payrollRouter = Router({ mergeParams: true });
 payrollRouter.use(authenticate, companyContext);
+payrollRouter.use(invalidateCacheOnWrite((req) => companyScope(req.ctx!.companyId)));
 payrollRouter.use("/", overviewRouter);
-payrollRouter.use("/", accessRouter);
 payrollRouter.use("/", transferRouter);
 payrollRouter.use("/", printingRouter);
 payrollRouter.use("/business", businessRouter);

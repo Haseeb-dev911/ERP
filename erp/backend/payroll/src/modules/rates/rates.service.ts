@@ -1,5 +1,6 @@
 import type { z } from "zod";
 import { withTenant } from "../../../../src/database/prisma";
+import { cache, companyScope, TTL } from "../../../../src/infrastructure/cache/cache.service";
 import { audit } from "../../../../src/shared/audit";
 import type { Ctx } from "../../../../src/shared/http";
 import { applyPakistanDefaults } from "../../pakistan";
@@ -14,9 +15,9 @@ export const ratesService = {
       await markOpenRunStale(tx, ctx.companyId);
       await audit(tx, ctx, "Updated", "rates", "Loaded Pakistan default rates");
     }),
-  statutory: (ctx: Ctx) => withTenant(ctx.companyId, (tx) => repo.statutory(tx, ctx.companyId)),
-  slabs: (ctx: Ctx, year: number) => withTenant(ctx.companyId, (tx) => repo.slabs(tx, ctx.companyId, year)),
-  schemes: (ctx: Ctx) => withTenant(ctx.companyId, (tx) => repo.schemes(tx, ctx.companyId)),
+  statutory: (ctx: Ctx) => cache.wrap(companyScope(ctx.companyId), "statutory", TTL.rates, () => withTenant(ctx.companyId, (tx) => repo.statutory(tx, ctx.companyId))),
+  slabs: (ctx: Ctx, year: number) => cache.wrap(companyScope(ctx.companyId), `slabs:${year}`, TTL.rates, () => withTenant(ctx.companyId, (tx) => repo.slabs(tx, ctx.companyId, year))),
+  schemes: (ctx: Ctx) => cache.wrap(companyScope(ctx.companyId), "schemes", TTL.rates, () => withTenant(ctx.companyId, (tx) => repo.schemes(tx, ctx.companyId))),
   saveStatutory: (ctx: Ctx, input: z.output<typeof statutorySchema>) =>
     withTenant(ctx.companyId, async (tx) => {
       await repo.saveStatutory(tx, ctx.companyId, input);

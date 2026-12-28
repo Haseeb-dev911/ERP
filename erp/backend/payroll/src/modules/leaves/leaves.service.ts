@@ -11,7 +11,7 @@ export const leavesService = {
   list: (ctx: Ctx) => withTenant(ctx.companyId, (tx) => repo.list(tx, ctx.companyId)),
   create: (ctx: Ctx, { month, recordDate, rows }: z.output<typeof batchSchema>) =>
     withTenant(ctx.companyId, async (tx) => {
-      if (await repo.runForMonth(tx, ctx.companyId, month)) throw AppError.conflict("This month already has a payroll.");
+      if (await repo.runForMonth(tx, ctx.companyId, month)) throw AppError.conflict("This month already has a payroll.", "month");
       await repo.createMany(tx, rows.map((r) => ({ ...r, month, recordDate, companyId: ctx.companyId })));
       await audit(tx, ctx, "Created", "unpaid leaves", `Recorded ${rows.length} entry(ies)`);
     }),

@@ -4,6 +4,7 @@ import { audit } from "../../../../src/shared/audit";
 import { AppError } from "../../../../src/shared/errors";
 import type { Ctx } from "../../../../src/shared/http";
 import { nextCode } from "../../setup";
+import { assertAccounts } from "../accounts/accounts.guard";
 import { markOpenRunStale } from "../runs/stale";
 import { outstanding } from "./loans.balance";
 import { loansRepository as repo } from "./loans.repository";
@@ -16,6 +17,7 @@ export const loansService = {
     ),
   create: (ctx: Ctx, input: z.output<typeof loanSchema>) =>
     withTenant(ctx.companyId, async (tx) => {
+      await assertAccounts(tx, ctx.companyId, [input.accountId]);
       const reference = nextCode("LN", await repo.references(tx, ctx.companyId), 3);
       const loan = await repo.create(tx, { ...input, reference, companyId: ctx.companyId });
       await markOpenRunStale(tx, ctx.companyId);
@@ -26,6 +28,7 @@ export const loansService = {
     withTenant(ctx.companyId, async (tx) => {
       const loan = await repo.find(tx, ctx.companyId, id);
       if (!loan) throw AppError.notFound("Loan not found.");
+      await assertAccounts(tx, ctx.companyId, [input.accountId]);
       if (loan.repayments.length && input.employeeId !== loan.employeeId) throw AppError.conflict("This loan has repayments, so its employee cannot change.");
       // Balance after the edit, keeping the recorded repayments.
       const left = outstanding({ amount: input.amount, alreadyRepaid: input.alreadyRepaid, repayments: loan.repayments });
@@ -41,7 +44,11 @@ export const loansService = {
       if (!loan) throw AppError.notFound("Loan not found.");
       if (loan.status !== "ACTIVE") throw AppError.conflict("This loan is closed.");
       const left = outstanding(loan);
-      if (left.lt(input.amount)) throw AppError.badRequest(`Amount exceeds the outstanding balance of ${left.toFixed(2)}.`);
+      if (left.lt(input.amount)) {
+        const message = `Amount exceeds the outstanding balance of ${left.toFixed(2)}.`;
+        throw AppError.badRequest(message, [{ field: "amount", message }]);
+      }
+      await assertAccounts(tx, ctx.companyId, [input.bankAccountId]);
       await repo.addRepayment(tx, { ...input, companyId: ctx.companyId, loanId: id });
       if (left.eq(input.amount)) await repo.setStatus(tx, ctx.companyId, id, "CLOSED");
       await markOpenRunStale(tx, ctx.companyId);

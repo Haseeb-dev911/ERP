@@ -4,12 +4,20 @@ export class ApiError extends Error {
   }
 }
 
-const csrf = () => document.cookie.match(/(?:^|; )erp_csrf=([^;]*)/)?.[1] ?? "";
+// These answer 401/400 on their own terms; refreshing the session would not help.
+const NO_REFRESH = ["/auth/login", "/auth/refresh", "/auth/signup", "/auth/verify-email", "/auth/forgot-password",
+  "/auth/reset-password", "/auth/resend-verification"];
 
-function send(path: string, method: string, body?: unknown) {
+const csrfCookie = () => document.cookie.match(/(?:^|; )erp_csrf_token=([^;]*)/)?.[1];
+
+async function csrfToken() {
+  return csrfCookie() ?? (await fetch("/api/v1/auth/csrf", { credentials: "same-origin" }).then((r) => r.json()).then((j) => j.data.csrfToken as string).catch(() => ""));
+}
+
+async function send(path: string, method: string, body?: unknown) {
   const headers: Record<string, string> = {};
   if (body !== undefined) headers["content-type"] = "application/json";
-  if (method !== "GET") headers["x-csrf-token"] = csrf();
+  if (method !== "GET") headers["x-csrf-token"] = await csrfToken();
   return fetch(`/api/v1${path}`, { method, headers, body: body === undefined ? undefined : JSON.stringify(body), credentials: "same-origin" });
 }
 
@@ -26,22 +34,30 @@ function refresh() {
   return refreshing;
 }
 
-async function call(path: string, method: string, body?: unknown) {
+let onSessionExpired: () => void = () => {};
+export const setOnSessionExpired = (handler: () => void) => { onSessionExpired = handler; };
+
+async function call(path: string, method: string, body?: unknown, quiet = false) {
   let res = await send(path, method, body);
-  if (res.status === 401 && !["/auth/login", "/auth/register"].includes(path)) {
+  if (res.status === 403 && method !== "GET" && (await res.clone().json().catch(() => null))?.code === "CSRF_INVALID") {
+    document.cookie = "erp_csrf_token=; Max-Age=0; path=/";
+    res = await send(path, method, body);
+  }
+  if (res.status === 401 && !NO_REFRESH.includes(path)) {
     if (await refresh()) res = await send(path, method, body);
-    if (res.status === 401) window.location.assign("/login");
+    if (res.status === 401 && !quiet) onSessionExpired();
   }
   return res;
 }
 
 async function failure(res: Response) {
   const json = await res.json().catch(() => null);
-  return new ApiError(json?.message ?? "The server could not be reached.", res.status, json?.errors, json?.code);
+  const message = res.status >= 500 || !json?.message ? "Something went wrong on our end. Please try again." : (json.message as string);
+  return new ApiError(message, res.status, json?.errors, json?.code);
 }
 
-export async function api<T = unknown>(path: string, method = "GET", body?: unknown): Promise<T> {
-  const res = await call(path, method, body);
+export async function api<T = unknown>(path: string, method = "GET", body?: unknown, quiet = false): Promise<T> {
+  const res = await call(path, method, body, quiet);
   if (!res.ok) throw await failure(res);
   return (await res.json()).data as T;
 }

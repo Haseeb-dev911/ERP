@@ -1,23 +1,32 @@
 "use client";
 import { Moon, Sun } from "lucide-react";
-import { useEffect, useState } from "react";
+import { useSyncExternalStore } from "react";
 
-export function ThemeToggle() {
-  const [dark, setDark] = useState<boolean | null>(null);
-  useEffect(() => {
-    const saved = localStorage.getItem("erp-theme");
-    if (saved) document.documentElement.dataset.theme = saved;
-    setDark(saved ? saved === "dark" : matchMedia("(prefers-color-scheme: dark)").matches);
-  }, []);
-  const toggle = () => {
-    const next = dark ? "light" : "dark";
+export type Theme = "light" | "dark";
+
+function subscribe(onChange: () => void) {
+  const observer = new MutationObserver(onChange);
+  observer.observe(document.documentElement, { attributeFilter: ["data-theme"] });
+  return () => observer.disconnect();
+}
+export const useTheme = () =>
+  useSyncExternalStore<Theme>(subscribe, () => (document.documentElement.dataset.theme === "dark" ? "dark" : "light"), () => "light");
+
+export function toggleTheme() {
+  const next: Theme = document.documentElement.dataset.theme === "dark" ? "light" : "dark";
+  const apply = () => {
     document.documentElement.dataset.theme = next;
     localStorage.setItem("erp-theme", next);
-    setDark(!dark);
   };
+  if (document.startViewTransition) document.startViewTransition(apply);
+  else apply();
+}
+
+export function ThemeToggle({ className = "" }: { className?: string }) {
+  const dark = useTheme() === "dark";
   return (
-    <button className="btn" onClick={toggle} aria-label="Switch light or dark theme">
-      {dark ? <Sun size={14} /> : <Moon size={14} />}
+    <button type="button" className={`btn !px-2.5 ${className}`} onClick={toggleTheme} aria-label={dark ? "Switch to light mode" : "Switch to dark mode"}>
+      {dark ? <Sun size={15} /> : <Moon size={15} />}
     </button>
   );
 }

@@ -9,6 +9,10 @@ const schema = z.object({
   JWT_ACCESS_SECRET: z.string().min(32, "JWT_ACCESS_SECRET is missing. Run: npm run secrets"),
   CSRF_SECRET: z.string().min(32, "CSRF_SECRET is missing. Run: npm run secrets"),
   JWT_ACCESS_EXPIRES_IN: z.string().default("15m"),
+  REFRESH_TOKEN_TTL: z.string().default("7d"),
+  RATE_LIMIT_AUTH_MAX: z.coerce.number().int().positive().default(30),
+  // Optional. Without it (or while Redis is down) every read goes to the database.
+  REDIS_URL: z.string().optional(),
   SMTP_HOST: z.string().optional(),
   SMTP_PORT: z.coerce.number().int().default(587),
   SMTP_USER: z.string().optional(),

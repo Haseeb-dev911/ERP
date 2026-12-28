@@ -37,7 +37,7 @@ export interface EngineInput {
   advances: { id: string; amount: Decimal.Value }[];
 }
 
-export interface SystemLine { code: string; kind: "DEDUCTION" | "EMPLOYER"; amount: Decimal; sourceId?: string }
+export interface SystemLine { code: string; kind: "DEDUCTION" | "EMPLOYER"; amount: Decimal; sourceId?: string; unit?: number; rate?: Decimal }
 
 export function annualTax(income: Decimal, slabs: Slab[]) {
   const slab = slabs.find((s) => income.gt(s.fromAmount) && (s.toAmount === null || income.lte(s.toAmount)));
@@ -48,6 +48,12 @@ export function calculate(input: EngineInput) {
   const { lines, employee, attendance, settings, reductions, scheme, tax } = input;
   const out: SystemLine[] = [];
   const warnings: string[] = [];
+  /** Problems that leave a deduction uncalculated, so the payroll cannot be approved. */
+  const incomplete: string[] = [];
+  const missing = (message: string) => {
+    warnings.push(message);
+    incomplete.push(message);
+  };
   const add = (code: string, amount: Decimal, kind: SystemLine["kind"] = "DEDUCTION", sourceId?: string) => {
     if (amount.gt(0)) out.push({ code, kind, amount: money(amount), sourceId });
   };
@@ -60,12 +66,13 @@ export function calculate(input: EngineInput) {
   // Day rate is monthly gross earnings over the divisor; 0 means the calendar days of the month.
   const divisor = settings.unpaidDayDivisor || attendance.daysInMonth || 30;
   const unpaid = Decimal.min(money(earnings.div(divisor).times(attendance.unpaidDays)), earnings);
-  // Payment of Wages Act 1936, s.8: fines may not exceed 3% of the wages of the period.
-  const lateDue = money(new Decimal(Math.max(0, attendance.lateActual - attendance.lateAllowed)).times(employee.lateRate));
-  const late = Decimal.min(lateDue, money(earnings.times("0.03")));
-  if (lateDue.gt(late)) warnings.push("Late deduction was limited to 3% of earnings.");
+  // Every late arrival beyond the allowance costs the employee's rate.
+  const extraLates = Math.max(0, attendance.lateActual - attendance.lateAllowed);
+  const late = money(new Decimal(extraLates).times(employee.lateRate));
+  // Payment of Wages Act 1936, s.8 limits fines to 3% of the wages of the period. Warn, do not alter.
+  if (late.gt(money(earnings.times("0.03")))) warnings.push("Late deduction is more than 3% of earnings; check it against the Payment of Wages Act.");
   add("S008", unpaid);
-  add("S009", late);
+  if (late.gt(0)) out.push({ code: "S009", kind: "DEDUCTION", amount: late, unit: extraLates, rate: new Decimal(employee.lateRate) });
 
   const base = (flag: keyof Flags) =>
     Decimal.max(0, sum(earningLines.filter((l) => l[flag]).map((l) => money(l.amount)))
@@ -74,13 +81,13 @@ export function calculate(input: EngineInput) {
 
   if (employee.eobi) {
     const wage = new Decimal(settings.eobiWageBase);
-    if (wage.isZero()) warnings.push("EOBI wage base is not set.");
+    if (wage.isZero()) missing("EOBI wage base is not set.");
     add("S003", wage.times(settings.eobiEmployeeRate).div(100));
     add("S003", wage.times(settings.eobiEmployerRate).div(100), "EMPLOYER");
   }
 
   if (employee.socialSecurity) {
-    if (!scheme) warnings.push("No active social security scheme for the employee's province.");
+    if (!scheme) missing("No active social security scheme for the employee's province.");
     else if (scheme.type === "FIXED") {
       add("S002", new Decimal(scheme.employeeAmount));
       add("S002", new Decimal(scheme.employerAmount), "EMPLOYER");
@@ -105,7 +112,7 @@ export function calculate(input: EngineInput) {
   const taxable = Decimal.max(0, base("incomeTax").minus(preTax).minus(exempt));
   let incomeTax = new Decimal(0);
   if (employee.incomeTax) {
-    if (!tax.slabs.length) warnings.push("No income tax slabs are defined for this tax year.");
+    if (!tax.slabs.length) missing("No income tax slabs are defined for this tax year.");
     else if (employee.taxMonthlyOnly) incomeTax = money(annualTax(taxable.times(12), tax.slabs).div(12));
     else {
       // Projection: what was already taxed plus this month repeated for the rest of the tax year.
@@ -124,7 +131,7 @@ export function calculate(input: EngineInput) {
   const net = earnings.minus(deductions);
   if (net.lt(0)) warnings.push("Net salary is negative.");
 
-  return { lines: out, earnings, deductions, employerCost, net, taxable, incomeTax, warnings };
+  return { lines: out, earnings, deductions, employerCost, net, taxable, incomeTax, warnings, incomplete };
 }
 
 /** Pakistani tax year starts in July; 2026 means July 2026 to June 2027. */

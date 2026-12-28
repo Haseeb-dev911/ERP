@@ -11,4 +11,4 @@
 | 6 | Advances, loans, unpaid leaves | Done |
 | 7 | Rates, engine, payroll lifecycle, journal export | Done |
 | 8 | Payslip designer, PDF payslips, e-signature | Done |
-| 9 | Users, roles, invitations, logs, dashboard, exports | Done |
+| 9 | Logs, dashboard, exports | Done |

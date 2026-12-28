@@ -28,10 +28,10 @@ export const slabsSchema = z
   })
   .superRefine(({ slabs }, ctx) => {
     slabs.forEach((s, i) => {
-      const bad = (message: string) => ctx.addIssue({ code: "custom", path: ["slabs", i], message });
-      if (s.toAmount && Number(s.toAmount) <= Number(s.fromAmount)) bad("'To' must be greater than 'From'.");
+      const bad = (field: "fromAmount" | "toAmount", message: string) => ctx.addIssue({ code: "custom", path: ["slabs", i, field], message });
+      if (s.toAmount && Number(s.toAmount) <= Number(s.fromAmount)) bad("toAmount", "'To' must be greater than 'From'.");
       const prev = slabs[i - 1];
-      if (prev && (!prev.toAmount || Number(s.fromAmount) < Number(prev.toAmount))) bad("Slabs must be in order and must not overlap.");
+      if (prev && (!prev.toAmount || Number(s.fromAmount) < Number(prev.toAmount))) bad("fromAmount", "Slabs must be in order and must not overlap.");
     });
   });
 

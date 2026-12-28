@@ -1,5 +1,6 @@
-import { AuthForm } from "@/components/auth-form";
+import { Suspense } from "react";
+import { LoginForm } from "@/features/auth/components/login-form";
 
 export default function Page() {
-  return <AuthForm mode="login" />;
+  return <Suspense><LoginForm /></Suspense>;
 }

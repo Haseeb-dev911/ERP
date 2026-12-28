@@ -16,5 +16,6 @@ export class AppError extends Error {
   static unauthorized(m = "Authentication required.", code = "UNAUTHORIZED") { return new AppError(m, 401, code); }
   static forbidden(m = "You do not have permission to perform this action.", code = "FORBIDDEN") { return new AppError(m, 403, code); }
   static notFound(m = "Resource not found.") { return new AppError(m, 404, "NOT_FOUND"); }
-  static conflict(m: string) { return new AppError(m, 409, "CONFLICT"); }
+  /** `field` puts the message under that input. */
+  static conflict(m: string, field?: string) { return new AppError(m, 409, "CONFLICT", field ? [{ field, message: m }] : undefined); }
 }

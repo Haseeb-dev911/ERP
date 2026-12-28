@@ -37,6 +37,8 @@ export async function readSheet({ fileName, data }: Upload, maxRows: number) {
   if (sheet.actualRowCount > maxRows + 1) throw AppError.badRequest(`At most ${maxRows} rows can be imported.`);
   const headers: string[] = [];
   sheet.getRow(1).eachCell((c, i) => (headers[i] = cellText(c.value).replace(/^\uFEFF/, "")));
+  const twice = headers.find((h, i) => h && headers.indexOf(h) !== i);
+  if (twice) throw AppError.badRequest(`The column "${twice}" appears twice.`);
   const rows: { row: number; values: Record<string, string> }[] = [];
   sheet.eachRow((r, number) => {
     if (number === 1) return;

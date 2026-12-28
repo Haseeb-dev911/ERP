@@ -1,6 +1,6 @@
 import { Suspense } from "react";
-import { NewPassword } from "@/components/account-forms";
+import { ResetPasswordForm } from "@/features/auth/components/reset-password-form";
 
 export default function Page() {
-  return <Suspense><NewPassword /></Suspense>;
+  return <Suspense><ResetPasswordForm /></Suspense>;
 }

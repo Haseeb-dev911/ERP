@@ -21,7 +21,9 @@ Earnings x (calendar days on the payroll / days in the month). The start is the 
 Unpaid days x (monthly earnings / days in the month). Payment of Wages Act 1936, s.9: a deduction for absence is in proportion to the time absent. A company may set a fixed divisor such as 30 or 26 instead of calendar days; check that it does not deduct more than proportionately.
 
 ## 4. Late arrivals
-(Actual - allowed) x the employee's late rate, **limited to 3% of the month's earnings**, the Act's limit on fines (s.8). The Act also requires an approved notice of finable acts and a chance to explain; the system does not track these.
+Late deduction = the employee's **deduction per extra late arrival** (Rs) x the number of extra late arrivals, where extra = max(0, actual - allowed). Actual is the month's attendance entry; allowed is that entry's figure, or else the employee's. Example: Rs 500 x 3 = Rs 1,500. It is deducted once, on the S009 line, which shows the count and rate.
+
+**It is not capped.** The Payment of Wages Act (s.8) limits fines to 3% of the month's earnings; above that the payroll shows a warning and you decide. The Act also requires an approved notice of finable acts and a chance to explain; the system does not track these.
 
 ## 5. Income tax (salaried individuals, s.149)
 Tax year 1 July to 30 June. The tax on the estimated year's income is spread over the months left:
@@ -83,3 +85,6 @@ Loan instalment = the smaller of the instalment and the balance, from the start 
 - EOBI: [streamhcm.com](https://www.streamhcm.com/guides/eobi-contribution-guide)
 - Social security and minimum wage: [usemultiplier.com](https://www.usemultiplier.com/pakistan/payroll), [shahzebspeaks.com](https://www.shahzebspeaks.com/minimum-wage-calculator-pakistan/)
 - [Payment of Wages Act 1936 (Punjab text)](https://clr.org.pk/Labour-Laws/Punjab/Punjab%20Payment%20of%20Wages%20Act%201936.pdf)
+
+## Removing and approving
+Remove Calculated Deductions deletes every calculated line, restores prorated earnings to their full amounts and returns the payroll to Not Calculated. A payroll with a negative net salary or a deduction that could not be worked out cannot be approved.

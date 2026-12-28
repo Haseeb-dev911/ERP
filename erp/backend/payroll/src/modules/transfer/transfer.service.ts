@@ -7,14 +7,14 @@ import { nextCode } from "../../setup";
 import { isoDate, readSheet, rowErrors, workbook, type Upload } from "../../shared/sheet";
 import { employeeSchema, type EmployeeInput } from "../employees/employees.validation";
 import { money } from "../runs/engine";
-import { retotal } from "../runs/runs.service";
-import { markOpenRunStale } from "../runs/stale";
+import { markOpenRunStale, retotal } from "../runs/stale";
 import { DATE_FIELDS, EMPLOYEE_COLUMNS, FLAG_FIELDS } from "./employee-columns";
 import type { Bulk } from "./transfer.validation";
 
 const fullName = (e: { firstName: string; lastName: string | null }) => [e.firstName, e.lastName].filter(Boolean).join(" ");
 const day = (d: Date | null) => d?.toISOString().slice(0, 10) ?? "";
 const amountOf = (unit: string, rate: string) => money(new Decimal(unit).times(rate)).toFixed(2);
+const figures = (input: Bulk, employeeId: string) => input.values?.[employeeId] ?? { unit: input.unit!, rate: input.rate! };
 
 async function component(tx: Tx, companyId: string, id: string) {
   const row = await tx.component.findFirst({ where: { companyId, id, active: true } });
@@ -41,6 +41,11 @@ async function setRecurring(tx: Tx, companyId: string, employeeId: string, compo
 
 export const transferService = {
   // ---------- bulk ----------
+  /** Who has a component in their permanent salary, and at what figures. */
+  holders: (ctx: Ctx, componentId: string) =>
+    withTenant(ctx.companyId, (tx) =>
+      tx.employeeComponent.findMany({ where: { companyId: ctx.companyId, componentId }, select: { employeeId: true, unit: true, rate: true } })),
+
   bulkEmployees: (ctx: Ctx, input: Bulk) =>
     withTenant(ctx.companyId, async (tx) => {
       const companyId = ctx.companyId;
@@ -53,7 +58,10 @@ export const transferService = {
         const has = e.components.some((x) => x.componentId === c.id);
         if (input.action === "add" ? has : !has) continue;
         if (input.action === "delete") await tx.employeeComponent.deleteMany({ where: { companyId, employeeId: e.id, componentId: c.id } });
-        else await setRecurring(tx, companyId, e.id, c.id, input.unit!, input.rate!);
+        else {
+          const { unit, rate } = figures(input, e.id);
+          await setRecurring(tx, companyId, e.id, c.id, unit, rate);
+        }
         changed++;
       }
       await audit(tx, ctx, "Action", `component ${c.code}`, `Bulk ${input.action} on ${changed} employee(s)`);
@@ -68,13 +76,16 @@ export const transferService = {
       if (run.status !== "OPEN") throw AppError.conflict("This payroll is approved.");
       const c = await component(tx, companyId, input.componentId);
       if (input.action === "delete" && c.code === "E001") throw AppError.badRequest("Basic Salary cannot be removed.");
+      const chosen = run.payslips.filter((p) => input.employeeIds.includes(p.employeeId));
+      if (chosen.length !== new Set(input.employeeIds).size) throw AppError.badRequest("Some employees are not in this payroll.");
       let changed = 0;
-      for (const slip of run.payslips.filter((p) => input.employeeIds.includes(p.employeeId))) {
+      for (const slip of chosen) {
         const line = slip.lines.find((l) => l.code === c.code && l.kind !== "EMPLOYER");
         if (input.action === "add" ? line : !line) continue;
         if (input.action === "delete") await tx.payslipLine.delete({ where: { id: line!.id } });
         else {
-          const values = { unit: input.unit!, rate: input.rate!, amount: amountOf(input.unit!, input.rate!), manual: true };
+          const { unit, rate } = figures(input, slip.employeeId);
+          const values = { unit, rate, amount: amountOf(unit, rate), manual: true };
           if (line) await tx.payslipLine.update({ where: { id: line.id }, data: values });
           else await tx.payslipLine.create({ data: { ...values, companyId, payslipId: slip.id, code: c.code, name: c.name, kind: c.kind as "EARNING" | "DEDUCTION", accountId: c.accountId } });
         }
@@ -87,11 +98,15 @@ export const transferService = {
     }),
 
   // ---------- component import ----------
-  componentTemplate: (ctx: Ctx, ids: string[], filter: Filter) =>
+  /** With a payroll, the rows are that payroll's employees; without, every active employee. */
+  componentTemplate: (ctx: Ctx, ids: string[], filter: Filter, runId?: string) =>
     withTenant(ctx.companyId, async (tx) => {
+      if (runId && !(await tx.payrollRun.findFirst({ where: { companyId: ctx.companyId, id: runId } }))) throw AppError.notFound("Payroll not found.");
       const chosen: Awaited<ReturnType<typeof component>>[] = [];
       for (const id of ids) chosen.push(await component(tx, ctx.companyId, id));
-      const employees = await activeEmployees(tx, ctx.companyId, filter);
+      const employees = runId
+        ? await tx.employee.findMany({ where: { companyId: ctx.companyId, ...filter, payslips: { some: { runId } } }, orderBy: { code: "asc" } })
+        : await activeEmployees(tx, ctx.companyId, filter);
       return workbook("Components", ["Employee Code", "Employee Name", ...chosen.map((c) => `${c.code} ${c.name}`)],
         employees.map((e) => [e.code, fullName(e), ...chosen.map(() => "")]));
     }),
@@ -116,8 +131,12 @@ export const transferService = {
 
       let changed = 0;
       const touched = new Set<string>();
+      const listed = new Set<string>();
       for (const { row, values } of rows) {
         const bad = (message: string) => errors.push({ field: `Row ${row}`, message });
+        const code = values["Employee Code"] ?? "";
+        if (listed.has(code)) { bad(`Employee ${code} is listed twice.`); continue; }
+        listed.add(code);
         const employee = employees.get(values["Employee Code"] ?? "");
         if (!employee) { bad("Unknown employee code."); continue; }
         const slip = run?.payslips.find((p) => p.employeeId === employee.id);

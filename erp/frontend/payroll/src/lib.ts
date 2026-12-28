@@ -8,17 +8,10 @@ export function useCompany() {
   return { companyId, api: `/payroll/companies/${companyId}`, page: `/payroll/${companyId}` };
 }
 
-export interface Me { id: string; userType: "ADMIN" | "USER"; permissions: string[] }
-/** Only hides what the server would refuse; the server still checks every request. */
-export function useCan() {
-  const me = useGet<Me>(`${useCompany().api}/me`);
-  return (permission: string) => !!me.data?.permissions.includes(`payroll.${permission}`);
-}
-
 export const useList = <T>(resource: string) => useGet<T[]>(`${useCompany().api}/${resource}`);
 
 type Name = { firstName: string; lastName?: string | null };
-export interface Company { id: string; name: string; userType: string }
+export interface Company { id: string; name: string }
 export interface Master { id: string; code: string; name: string; active: boolean; employees: number }
 export interface Account { id: string; number: string; name: string; isBank: boolean; active: boolean }
 export interface Component {
@@ -34,11 +27,12 @@ export interface Employee extends Name {
 export interface Line { id: string; code: string; name: string; kind: "EARNING" | "DEDUCTION" | "EMPLOYER"; unit: string | null; rate: string | null; amount: string; manual: boolean }
 export interface Payslip {
   id: string; employeeId: string; earnings: string; deductions: string; employerCost: string; net: string; lines: Line[];
-  snapshot: { code: string; name: string; department: string; designation: string; cnic: string | null; joiningDate: string; paymentMethod: string | null; warnings: string[] };
+  snapshot: { code: string; name: string; incomplete?: string[]; department: string; designation: string; cnic: string | null; joiningDate: string; paymentMethod: string | null; warnings: string[] };
 }
 export interface Run {
   id: string; number: number; month: string; taxYear: number; description: string | null; status: "OPEN" | "APPROVED"; calculatedAt: string | null;
   employees: number; earnings: string; deductions: string; employerCost: string; net: string;
+  periodFrom: string; periodTo: string; approvedAt: string | null;
 }
 export interface Loan {
   id: string; reference: string; employee: Name & { code: string }; amount: string; monthlyDeduction: string; balance: string;

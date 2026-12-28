@@ -16,3 +16,13 @@
 | 12 | 2026-12-23 | Sign-in needs a verified email | Specification |
 | 13 | 2026-12-23 | pdfkit for PDFs, exceljs for spreadsheets; images in the database | Server-side rendering; no public file URLs |
 | 14 | 2026-12-23 | Global docs live in `erp/docs/` | Owner's structure |
+| 15 | 2026-12-24 | Authentication and authorization follow PulseFlow ([details](AUTHENTICATION.md)); replaces argon2 with bcrypt, 6-character passwords, stateless access tokens | Owner's instruction |
+| 16 | 2026-12-24 | No root workspace: backend and frontend install and run on their own | Root package files were removed |
+| 17 | 2026-12-24 | One owner is the only user; roles, permissions, invitations and IP restriction removed. Replaces the role part of decision 15 | Owner's instruction |
+| 18 | 2026-12-24 | Commercial multi-tenant SaaS: open registration, each user owns many companies in one shared database scoped by company id. Replaces the single-user part of decision 17 | Owner's instruction |
+| 19 | 2026-12-24 | Redis caches lookup lists only, optional, invalidated by a version number per company | Database stays the source of truth; an outage must not break the app |
+| 20 | 2026-12-24 | Pages stay server wrappers around client screens; no server-side data fetching or hydration | Sessions use short access cookies with rotating refresh tokens, which server components cannot safely refresh |
+| 21 | 2026-12-24 | Form drafts in IndexedDB, encrypted, 7 days; no optimistic updates | Drafts hold sensitive figures; money must show what the server computed |
+| 22 | 2026-12-24 | Late deduction is the full rate for every extra late; above 3% of earnings it warns instead of being capped | Owner's stated formula. The Payment of Wages Act limit on fines (s.8) is now the user's to check |
+| 23 | 2026-12-24 | Approval needs employees, a current calculation, no negative net and no uncalculated deduction | Stricter than FastPayroll, which appears to approve an empty payroll |
+| 24 | 2026-12-24 | Any change to a payroll's inputs removes its calculated lines | Totals never mix entered amounts with outdated deductions |

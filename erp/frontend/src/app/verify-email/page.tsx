@@ -1,6 +1,6 @@
 import { Suspense } from "react";
-import { VerifyEmail } from "@/components/account-forms";
+import { VerifyEmailCard } from "@/features/auth/components/verify-email-card";
 
 export default function Page() {
-  return <Suspense><VerifyEmail /></Suspense>;
+  return <Suspense><VerifyEmailCard /></Suspense>;
 }

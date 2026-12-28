@@ -6,15 +6,12 @@ import { AppError } from "./errors";
 export interface Ctx {
   user: { id: string; name: string; email: string };
   companyId: string;
-  permissions: Set<string>;
-  userType: "ADMIN" | "USER";
   ip?: string;
 }
 
 declare module "express-serve-static-core" {
   interface Request {
     user?: Ctx["user"];
-    sessionId?: string;
     ctx?: Ctx;
   }
 }
@@ -23,10 +20,13 @@ declare module "express-serve-static-core" {
 export function parse<S extends ZodType>(schema: S, value: unknown): output<S> {
   const result = schema.safeParse(value ?? {});
   if (!result.success) {
-    throw new AppError(
-      "Validation failed.", 400, "VALIDATION_ERROR",
-      result.error.issues.map((i) => ({ field: i.path.join("."), message: i.message }))
-    );
+    // The first problem of each field only: one field, one message.
+    const fields = new Map<string, string>();
+    for (const i of result.error.issues) {
+      const field = i.path.join(".");
+      if (!fields.has(field)) fields.set(field, i.message);
+    }
+    throw new AppError("Validation failed.", 400, "VALIDATION_ERROR", [...fields].map(([field, message]) => ({ field, message })));
   }
   return result.data;
 }

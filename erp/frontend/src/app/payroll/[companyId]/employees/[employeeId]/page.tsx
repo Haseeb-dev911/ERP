@@ -1,4 +1,4 @@
-import { EmployeeEditor } from "@payroll/screens/employees";
+import { EmployeeEditor } from "@payroll/screens/employee-editor";
 
 export default function Page() {
   return <EmployeeEditor />;

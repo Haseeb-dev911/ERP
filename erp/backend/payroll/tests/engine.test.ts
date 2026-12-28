@@ -87,10 +87,10 @@ describe("Pakistan rules", () => {
     expect(annualTax(new Decimal(8_000_000), TAX_SLABS[2026]).toFixed(2)).toBe("1774000.00");
   });
 
-  it("caps late deductions at 3% of earnings", () => {
+  it("deducts the full rate for every extra late, warning above 3% of earnings", () => {
     const r = calculate(input({ attendance: { unpaidDays: 0, lateAllowed: 0, lateActual: 20 } }));
-    expect(amount(r, "S009")).toBe("2700.00");
-    expect(r.warnings).toContain("Late deduction was limited to 3% of earnings.");
+    expect(amount(r, "S009")).toBe("10000.00");
+    expect(r.warnings.join(" ")).toContain("more than 3% of earnings");
   });
 
   it("exempts medical allowance up to 10% of basic", () => {

@@ -1,51 +1,81 @@
 "use client";
+import { Banknote, HandCoins, UserPlus, Users, Wallet } from "lucide-react";
 import Link from "next/link";
+import SpotlightCard from "@/components/reactbits/SpotlightCard";
+import { useTheme } from "@/components/theme";
 import { Badge, DataTable, PageHeader } from "@/components/ui";
+import { useAuthStore } from "@/features/auth/store/auth-store";
 import { money } from "@/lib/format";
 import { useGet } from "@/lib/query";
-import { useCan, useCompany } from "../lib";
+import { useCompany } from "../lib";
 
 interface Data {
   employees: { active: number; inactive: number; terminated: number };
   loans: { active: number; outstanding: string } | null;
   advancesThisMonth: string | null;
-  users: number;
   recentEmployees: { id: string; code: string; name: string; department: string }[];
   recentLoans: { id: string; reference: string; employee: string; amount: string; outstanding: string; status: string }[];
 }
 
 export function Dashboard() {
   const { api, page } = useCompany();
-  const can = useCan();
+  const theme = useTheme();
+  const user = useAuthStore((s) => s.user);
   const q = useGet<Data>(`${api}/dashboard`);
   const d = q.data;
+  const source = <T,>(data: T[] | undefined) => ({ data, error: q.error, isLoading: q.isLoading });
+  // Money is printed from the server's decimal string, never turned into a float.
   const tiles = d
     ? [
-        ["Active employees", d.employees.active, `${d.employees.inactive} inactive · ${d.employees.terminated} terminated`],
-        ["Outstanding loans", money(d.loans?.outstanding), d.loans ? `${d.loans.active} active` : "No access"],
-        ["Advances this month", money(d.advancesThisMonth), d.advancesThisMonth === null ? "No access" : ""],
-        ["Users", d.users, ""],
+        { label: "Active employees", icon: Users, href: "/employees", value: d.employees.active, hint: `${d.employees.inactive} inactive · ${d.employees.terminated} terminated` },
+        { label: "Outstanding loans", icon: Wallet, href: "/loans", value: money(d.loans?.outstanding), hint: d.loans ? `${d.loans.active} active` : "No access" },
+        { label: "Advances this month", icon: HandCoins, href: "/advances", value: money(d.advancesThisMonth), hint: d.advancesThisMonth === null ? "No access" : "" },
       ]
     : [];
-  const source = <T,>(data: T[] | undefined) => ({ data, error: q.error, isLoading: q.isLoading });
+  const total = d ? d.employees.active + d.employees.inactive + d.employees.terminated : 0;
+  const workforce = d
+    ? ([["Active", d.employees.active, "var(--accent)"], ["Inactive", d.employees.inactive, "var(--warn)"], ["Terminated", d.employees.terminated, "var(--muted)"]] as const)
+    : [];
+
   return (
     <>
-      <PageHeader title="Dashboard">
-        {can("calculation.access") && <Link className="btn btn-primary" href={`${page}/payrolls`}>Run payroll</Link>}
-        {can("employees.add") && <Link className="btn" href={`${page}/employees/new`}>Add employee</Link>}
+      <PageHeader title={user ? `Hello, ${user.name.split(" ")[0]}` : "Dashboard"} hint="Here is where your payroll stands.">
+        {<Link className="btn" href={`${page}/employees/new`}><UserPlus size={15} />Add employee</Link>}
+        {<Link className="btn btn-primary" href={`${page}/payrolls`}><Banknote size={15} />Run payroll</Link>}
       </PageHeader>
-      <div className="mb-6 grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
-        {tiles.map(([label, value, hint]) => (
-          <div key={label} className="card p-4">
-            <p className="muted text-xs font-semibold">{label}</p>
-            <p className="mt-1 text-2xl font-semibold">{value}</p>
-            <p className="muted text-xs">{hint}</p>
-          </div>
+      <div className="mb-6 grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
+        {!d && !q.error && [0, 1, 2].map((i) => <div key={i} className="skeleton h-32" />)}
+        {tiles.map(({ label, icon: Icon, href, value, hint }, i) => (
+          <Link key={label} href={page + href} className="enter block" style={{ animationDelay: `${i * 60}ms` }}>
+            <SpotlightCard theme={theme} spotlightColor="#7B6CFF" className="card card-hover h-full !rounded-2xl !p-5" style={{ background: "var(--surface)", borderColor: "var(--line)" }}>
+              <span className="mb-3 grid size-9 place-items-center rounded-xl" style={{ background: "var(--accent-soft)", color: "var(--accent)" }}><Icon size={17} /></span>
+              <p className="muted text-xs font-semibold">{label}</p>
+              <p className="mt-0.5 text-2xl font-extrabold tracking-tight tabular-nums">{value}</p>
+              <p className="muted text-xs">{hint || " "}</p>
+            </SpotlightCard>
+          </Link>
         ))}
       </div>
-      <div className="grid gap-4 xl:grid-cols-2">
+
+      {total > 0 && (
+        <section className="card enter mb-6 p-5">
+          <h2 className="mb-3 font-bold">Workforce</h2>
+          <div className="flex h-3 gap-0.5 overflow-hidden rounded-full">
+            {workforce.filter(([, count]) => count).map(([name, count, color]) => (
+              <span key={name} title={`${name}: ${count}`} className="transition hover:brightness-125" style={{ flexGrow: count, background: color }} />
+            ))}
+          </div>
+          <div className="mt-3 flex flex-wrap gap-5">
+            {workforce.map(([name, count, color]) => (
+              <span key={name} className="muted flex items-center gap-2 text-xs"><span className="size-2.5 rounded-full" style={{ background: color }} />{name} <strong className="text-(--ink)">{count}</strong></span>
+            ))}
+          </div>
+        </section>
+      )}
+
+      <div className="grid gap-6 xl:grid-cols-2">
         <section>
-          <h2 className="mb-2 font-semibold">Recent employees</h2>
+          <h2 className="mb-2 font-bold">Recent employees</h2>
           <DataTable source={source(d?.recentEmployees)} empty="No employees yet." columns={[
             { head: "ID", cell: (e) => e.code },
             { head: "Name", cell: (e) => <Link className="link" href={`${page}/employees/${e.id}`}>{e.name}</Link> },
@@ -53,7 +83,7 @@ export function Dashboard() {
           ]} />
         </section>
         <section>
-          <h2 className="mb-2 font-semibold">Recent loans</h2>
+          <h2 className="mb-2 font-bold">Recent loans</h2>
           <DataTable source={source(d?.recentLoans)} empty="No loans yet." columns={[
             { head: "Reference", cell: (l) => l.reference },
             { head: "Employee", cell: (l) => l.employee },
