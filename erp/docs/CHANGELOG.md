@@ -18,3 +18,8 @@
 - Late deduction is no longer capped at 3% of earnings.
 - Fixed: blank salary row blocking save, duplicate-key warnings, dialogs trapped inside the page.
 - Payroll detail page rebuilt; Bulk Actions and component import dialogs; browser dialogs replaced; approval rules tightened; one open payroll enforced by the database (run `npm run db:migration`).
+## 2026-12-29
+- Payroll calculate, add-employees, clear and list run far fewer queries; results unchanged.
+- Fixed the pg "client is already executing a query" warning.
+- Request logging with request IDs; more accurate error statuses; `pino` removed.
+- Faster page navigation; large screens split; Docker Compose file for Redis.

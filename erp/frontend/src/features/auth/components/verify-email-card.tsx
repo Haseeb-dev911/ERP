@@ -53,9 +53,12 @@ export function VerifyEmailCard() {
     return () => clearTimeout(timer);
   }, [cooldown]);
 
+  const [sending, setSending] = useState(false);
   async function resend() {
     if (!check({ email: problem({ type: "email", required: true }, email) })) return;
+    setSending(true);
     const result = await authService.resendVerification(email);
+    setSending(false);
     if (!result.success) return setError(result.error!);
     setCooldown(30);
     setCode("");
@@ -75,7 +78,7 @@ export function VerifyEmailCard() {
         <SubmitButton busy={busy}>Verify email</SubmitButton>
       </form>
       <div className="flex items-center justify-between">
-        <button type="button" className="btn" onClick={resend} disabled={cooldown > 0}><RefreshCw size={14} />{cooldown > 0 ? `Resend in ${cooldown}s` : "Resend code"}</button>
+        <button type="button" className="btn" onClick={resend} disabled={sending || cooldown > 0}><RefreshCw size={14} />{cooldown > 0 ? `Resend in ${cooldown}s` : "Resend code"}</button>
         <Link className="link" href="/login">Back to sign in</Link>
       </div>
     </AuthShell>

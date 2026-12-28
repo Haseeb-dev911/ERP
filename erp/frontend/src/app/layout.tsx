@@ -8,7 +8,7 @@ import { Providers } from "./providers";
 const jakarta = Plus_Jakarta_Sans({ subsets: ["latin"], variable: "--font-jakarta" });
 const jetbrains = JetBrains_Mono({ subsets: ["latin"], variable: "--font-jetbrains" });
 
-export const metadata: Metadata = { title: "ERP Payroll", description: "Payroll management" };
+export const metadata: Metadata = { title: "ERP Payroll", description: "Payroll management", icons: { icon: "data:," } };
 
 // Sets the theme before first paint, so dark mode does not flash white.
 const themeScript = `try{var t=localStorage.getItem("erp-theme")||(matchMedia("(prefers-color-scheme: dark)").matches?"dark":"light");document.documentElement.dataset.theme=t}catch(e){}`;

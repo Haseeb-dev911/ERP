@@ -10,7 +10,10 @@ export function AuthGuard({ children }: { children: ReactNode }) {
   const router = useRouter();
   const path = usePathname();
   const client = useQueryClient();
-  const { user, hasHydrated, bootstrapSession, clear } = useAuthStore();
+  const user = useAuthStore((s) => s.user);
+  const hasHydrated = useAuthStore((s) => s.hasHydrated);
+  const bootstrapSession = useAuthStore((s) => s.bootstrapSession);
+  const clear = useAuthStore((s) => s.clear);
 
   useEffect(() => {
     setOnSessionExpired(() => {

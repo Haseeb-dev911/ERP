@@ -1,7 +1,7 @@
 import ExcelJS from "exceljs";
 import request from "supertest";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { app, cleanUp, client, login, mailedToken, newEmail, PASSWORD, signUp, start } from "./helpers";
+import { app, cleanUp, login, mailedToken, newEmail, PASSWORD, signUp, start } from "./helpers";
 
 let a: Awaited<ReturnType<typeof signUp>>;
 let ids: { department: string; designation: string; net: string; basic: string; bank: string; loanAccount: string };

@@ -11,6 +11,7 @@ export interface Ctx {
 
 declare module "express-serve-static-core" {
   interface Request {
+    id?: string;
     user?: Ctx["user"];
     ctx?: Ctx;
   }

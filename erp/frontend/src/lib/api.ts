@@ -18,7 +18,8 @@ async function send(path: string, method: string, body?: unknown) {
   const headers: Record<string, string> = {};
   if (body !== undefined) headers["content-type"] = "application/json";
   if (method !== "GET") headers["x-csrf-token"] = await csrfToken();
-  return fetch(`/api/v1${path}`, { method, headers, body: body === undefined ? undefined : JSON.stringify(body), credentials: "same-origin" });
+  return fetch(`/api/v1${path}`, { method, headers, body: body === undefined ? undefined : JSON.stringify(body), credentials: "same-origin" })
+    .catch(() => { throw new ApiError("The server could not be reached. Check your connection and try again.", 0); });
 }
 
 /**

@@ -11,6 +11,8 @@ const schema = z.object({
   JWT_ACCESS_EXPIRES_IN: z.string().default("15m"),
   REFRESH_TOKEN_TTL: z.string().default("7d"),
   RATE_LIMIT_AUTH_MAX: z.coerce.number().int().positive().default(30),
+  // One terminal line per API request. Unset: on in development only.
+  API_REQUEST_LOGGING: z.enum(["true", "false", ""], 'API_REQUEST_LOGGING must be "true" or "false".').optional(),
   // Optional. Without it (or while Redis is down) every read goes to the database.
   REDIS_URL: z.string().optional(),
   SMTP_HOST: z.string().optional(),
@@ -26,3 +28,4 @@ if (!parsed.success) {
 }
 export const env = parsed.data;
 export const isProd = env.NODE_ENV === "production";
+export const apiRequestLogging = env.API_REQUEST_LOGGING ? env.API_REQUEST_LOGGING === "true" : env.NODE_ENV === "development";

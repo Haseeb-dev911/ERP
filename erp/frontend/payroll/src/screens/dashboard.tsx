@@ -1,6 +1,6 @@
 "use client";
 import { Banknote, HandCoins, UserPlus, Users, Wallet } from "lucide-react";
-import Link from "next/link";
+import { PageLink } from "@/components/page-link";
 import SpotlightCard from "@/components/reactbits/SpotlightCard";
 import { useTheme } from "@/components/theme";
 import { Badge, DataTable, PageHeader } from "@/components/ui";
@@ -40,20 +40,20 @@ export function Dashboard() {
   return (
     <>
       <PageHeader title={user ? `Hello, ${user.name.split(" ")[0]}` : "Dashboard"} hint="Here is where your payroll stands.">
-        {<Link className="btn" href={`${page}/employees/new`}><UserPlus size={15} />Add employee</Link>}
-        {<Link className="btn btn-primary" href={`${page}/payrolls`}><Banknote size={15} />Run payroll</Link>}
+        {<PageLink className="btn" href={`${page}/employees/new`}><UserPlus size={15} />Add employee</PageLink>}
+        {<PageLink className="btn btn-primary" href={`${page}/payrolls`}><Banknote size={15} />Run payroll</PageLink>}
       </PageHeader>
       <div className="mb-6 grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
         {!d && !q.error && [0, 1, 2].map((i) => <div key={i} className="skeleton h-32" />)}
         {tiles.map(({ label, icon: Icon, href, value, hint }, i) => (
-          <Link key={label} href={page + href} className="enter block" style={{ animationDelay: `${i * 60}ms` }}>
+          <PageLink key={label} href={page + href} className="enter block" style={{ animationDelay: `${i * 60}ms` }}>
             <SpotlightCard theme={theme} spotlightColor="#7B6CFF" className="card card-hover h-full !rounded-2xl !p-5" style={{ background: "var(--surface)", borderColor: "var(--line)" }}>
               <span className="mb-3 grid size-9 place-items-center rounded-xl" style={{ background: "var(--accent-soft)", color: "var(--accent)" }}><Icon size={17} /></span>
               <p className="muted text-xs font-semibold">{label}</p>
               <p className="mt-0.5 text-2xl font-extrabold tracking-tight tabular-nums">{value}</p>
               <p className="muted text-xs">{hint || " "}</p>
             </SpotlightCard>
-          </Link>
+          </PageLink>
         ))}
       </div>
 
@@ -78,7 +78,7 @@ export function Dashboard() {
           <h2 className="mb-2 font-bold">Recent employees</h2>
           <DataTable source={source(d?.recentEmployees)} empty="No employees yet." columns={[
             { head: "ID", cell: (e) => e.code },
-            { head: "Name", cell: (e) => <Link className="link" href={`${page}/employees/${e.id}`}>{e.name}</Link> },
+            { head: "Name", cell: (e) => <PageLink className="link" href={`${page}/employees/${e.id}`}>{e.name}</PageLink> },
             { head: "Department", cell: (e) => e.department },
           ]} />
         </section>

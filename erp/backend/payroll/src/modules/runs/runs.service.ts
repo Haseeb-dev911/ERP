@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import Decimal from "decimal.js";
 import type { z } from "zod";
 import { withTenant, type Tx } from "../../../../src/database/prisma";
@@ -15,6 +16,16 @@ import type { addLineSchema, createRunSchema, updateLineSchema } from "./runs.va
 const zero = new Decimal(0);
 const ANOTHER_OPEN = "Another payroll is open, first approve to create new payroll.";
 const total = (values: { toString(): string }[]) => values.reduce<Decimal>((a, v) => a.plus(v.toString()), zero);
+
+function byEmployee<T extends { employeeId: string }>(rows: T[]) {
+  const map = new Map<string, T[]>();
+  for (const row of rows) {
+    const list = map.get(row.employeeId);
+    if (list) list.push(row);
+    else map.set(row.employeeId, [row]);
+  }
+  return map;
+}
 
 async function load(tx: Tx, companyId: string, id: string) {
   const run = await repo.find(tx, companyId, id);
@@ -42,22 +53,31 @@ async function calculateRun(tx: Tx, companyId: string, run: Awaited<ReturnType<t
 
   const accounts = new Map((await tx.account.findMany({ where: { companyId } })).map((a) => [a.number, a.id]));
 
-  for (const slip of run.payslips) {
-    const employee = (await tx.employee.findFirst({ where: { companyId, id: slip.employeeId } }))!;
-    await tx.payslipLine.deleteMany({ where: { companyId, payslipId: slip.id, code: { startsWith: "S" } } });
+  // Everything about the employees is read once for the whole payroll, not once per payslip.
+  const employeeId = { in: run.payslips.map((p) => p.employeeId) };
+  const employees = new Map((await tx.employee.findMany({ where: { companyId, id: employeeId } })).map((e) => [e.id, e]));
+  const leaves = new Map((await tx.leaveEntry.findMany({ where: { companyId, employeeId, month: run.month } })).map((l) => [l.employeeId, l]));
+  const priorSlips = byEmployee(await tx.payslip.findMany({
+    where: { companyId, employeeId, run: { taxYear: run.taxYear, status: "APPROVED", month: { lt: run.month } } },
+    select: { employeeId: true, taxable: true, incomeTax: true },
+  }));
+  const activeLoans = byEmployee(await tx.loan.findMany({
+    where: { companyId, employeeId, status: "ACTIVE", startDate: { lte: run.periodTo } },
+    include: { repayments: true },
+  }));
+  const dueAdvances = byEmployee(await tx.advance.findMany({
+    where: { companyId, employeeId, recoveredRunId: null, payrollDate: { gte: run.periodFrom, lte: run.periodTo } },
+  }));
+  await tx.payslipLine.deleteMany({ where: { companyId, payslipId: { in: run.payslips.map((p) => p.id) }, code: { startsWith: "S" } } });
+  const systemLines: Prisma.PayslipLineCreateManyInput[] = [];
 
-    const leave = await tx.leaveEntry.findFirst({ where: { companyId, employeeId: employee.id, month: run.month } });
-    const prior = await tx.payslip.findMany({
-      where: { companyId, employeeId: employee.id, run: { taxYear: run.taxYear, status: "APPROVED", month: { lt: run.month } } },
-    });
+  for (const slip of run.payslips) {
+    const employee = employees.get(slip.employeeId)!;
+    const leave = leaves.get(employee.id);
+    const prior = priorSlips.get(employee.id) ?? [];
     const openingApplies = !employee.openingTaxDate || taxYearOf(employee.openingTaxDate) === run.taxYear;
-    const loans = await tx.loan.findMany({
-      where: { companyId, employeeId: employee.id, status: "ACTIVE", startDate: { lte: run.periodTo } },
-      include: { repayments: true },
-    });
-    const advances = await tx.advance.findMany({
-      where: { companyId, employeeId: employee.id, recoveredRunId: null, payrollDate: { gte: run.periodFrom, lte: run.periodTo } },
-    });
+    const loans = activeLoans.get(employee.id) ?? [];
+    const advances = dueAdvances.get(employee.id) ?? [];
 
     // Mid-month joiners and leavers are paid for calendar days; hand-edited lines are left alone.
     const { days, total: monthDays } = daysEmployed(run.periodFrom, run.periodTo, employee.payrollStartDate, employee.leavingDate);
@@ -125,15 +145,11 @@ async function calculateRun(tx: Tx, companyId: string, run: Awaited<ReturnType<t
 
     // Employer lines carry the expense account; the journal credits the component's payable account.
     const employerAccount: Record<string, string> = { S002: "1002", S003: "1003", S004: "1004" };
-    if (result.lines.length) {
-      await tx.payslipLine.createMany({
-        data: result.lines.map((l) => ({
-          companyId, payslipId: slip.id, code: l.code, name: byCode.get(l.code)!.name, kind: l.kind,
-          amount: l.amount.toFixed(2), sourceId: l.sourceId, unit: l.unit, rate: l.rate?.toFixed(2),
-          accountId: l.kind === "EMPLOYER" ? accounts.get(employerAccount[l.code]) : byCode.get(l.code)!.accountId,
-        })),
-      });
-    }
+    systemLines.push(...result.lines.map((l) => ({
+      companyId, payslipId: slip.id, code: l.code, name: byCode.get(l.code)!.name, kind: l.kind,
+      amount: l.amount.toFixed(2), sourceId: l.sourceId, unit: l.unit, rate: l.rate?.toFixed(2),
+      accountId: l.kind === "EMPLOYER" ? accounts.get(employerAccount[l.code]!) : byCode.get(l.code)!.accountId,
+    })));
     await tx.payslip.update({
       where: { companyId_id: { companyId, id: slip.id } },
       data: {
@@ -144,6 +160,7 @@ async function calculateRun(tx: Tx, companyId: string, run: Awaited<ReturnType<t
       },
     });
   }
+  await tx.payslipLine.createMany({ data: systemLines });
   await tx.payrollRun.update({ where: { companyId_id: { companyId, id: run.id } }, data: { calculatedAt: new Date() } });
 }
 
@@ -151,7 +168,7 @@ async function calculateRun(tx: Tx, companyId: string, run: Awaited<ReturnType<t
 const reopenBlocker = (tx: Tx, companyId: string, month: Date) =>
   tx.payrollRun.findFirst({ where: { companyId, OR: [{ status: "OPEN" }, { month: { gt: month } }] }, select: { id: true } });
 
-function summary(run: Awaited<ReturnType<typeof repo.list>>[number]) {
+function summary(run: Awaited<ReturnType<typeof load>>) {
   const { payslips, ...rest } = run;
   return {
     ...rest,
@@ -163,8 +180,19 @@ function summary(run: Awaited<ReturnType<typeof repo.list>>[number]) {
   };
 }
 
+/** Every payroll with its totals, newest first. */
+export async function runSummaries(tx: Tx, companyId: string) {
+  const runs = await repo.list(tx, companyId);
+  const totals = new Map((await repo.totals(tx, companyId)).map((t) => [t.runId, t]));
+  return runs.map((run) => {
+    const t = totals.get(run.id);
+    const sum = (key: "earnings" | "deductions" | "employerCost" | "net") => total([t?._sum[key] ?? zero]).toFixed(2);
+    return { ...run, employees: t?._count ?? 0, earnings: sum("earnings"), deductions: sum("deductions"), employerCost: sum("employerCost"), net: sum("net") };
+  });
+}
+
 export const runsService = {
-  list: (ctx: Ctx) => withTenant(ctx.companyId, async (tx) => (await repo.list(tx, ctx.companyId)).map(summary)),
+  list: (ctx: Ctx) => withTenant(ctx.companyId, (tx) => runSummaries(tx, ctx.companyId)),
 
   get: (ctx: Ctx, id: string) =>
     withTenant(ctx.companyId, async (tx) => {
@@ -206,27 +234,26 @@ export const runsService = {
       const run = await loadOpen(tx, ctx.companyId, id);
       const eligible = (await repo.eligible(tx, ctx.companyId, run)).filter((e) => employeeIds.includes(e.id));
       if (eligible.length !== new Set(employeeIds).size) throw AppError.badRequest("Some employees are not eligible for this payroll.");
-      for (const e of eligible) {
-        const slip = await tx.payslip.create({
-          data: {
-            companyId: ctx.companyId, runId: id, employeeId: e.id,
-            snapshot: {
-              code: e.code, name: [e.firstName, e.lastName].filter(Boolean).join(" "), department: e.department.name,
-              departmentId: e.departmentId, designation: e.designation.name, cnic: e.cnic,
-              joiningDate: e.joiningDate.toISOString().slice(0, 10), paymentMethod: e.paymentMethod,
-              netSalaryAccountId: e.netSalaryAccountId, warnings: [],
-            },
+      const slips = eligible.map((e) => ({ id: randomUUID(), employee: e }));
+      await tx.payslip.createMany({
+        data: slips.map(({ id: slipId, employee: e }) => ({
+          id: slipId, companyId: ctx.companyId, runId: id, employeeId: e.id,
+          snapshot: {
+            code: e.code, name: [e.firstName, e.lastName].filter(Boolean).join(" "), department: e.department.name,
+            departmentId: e.departmentId, designation: e.designation.name, cnic: e.cnic,
+            joiningDate: e.joiningDate.toISOString().slice(0, 10), paymentMethod: e.paymentMethod,
+            netSalaryAccountId: e.netSalaryAccountId, warnings: [],
           },
-        });
-        await tx.payslipLine.createMany({
-          data: e.components.map((c) => ({
-            companyId: ctx.companyId, payslipId: slip.id, code: c.component.code, name: c.component.name,
-            kind: c.component.kind as "EARNING" | "DEDUCTION", accountId: c.component.accountId,
-            unit: c.unit, rate: c.rate, amount: money(new Decimal(c.unit.toString()).times(c.rate.toString())).toFixed(2),
-          })),
-        });
-        await retotal(tx, ctx.companyId, slip.id);
-      }
+        })),
+      });
+      await tx.payslipLine.createMany({
+        data: slips.flatMap(({ id: slipId, employee }) => employee.components.map((c) => ({
+          companyId: ctx.companyId, payslipId: slipId, code: c.component.code, name: c.component.name,
+          kind: c.component.kind as "EARNING" | "DEDUCTION", accountId: c.component.accountId,
+          unit: c.unit, rate: c.rate, amount: money(new Decimal(c.unit.toString()).times(c.rate.toString())).toFixed(2),
+        }))),
+      });
+      // Also totals the new payslips.
       await clearCalculation(tx, ctx.companyId, id);
       await audit(tx, ctx, "Action", `payroll ${run.number}`, `Added ${eligible.length} employee(s)`);
     }),
@@ -253,7 +280,6 @@ export const runsService = {
           unit: input.unit, rate: input.rate, amount: money(new Decimal(input.unit).times(input.rate)).toFixed(2),
         },
       });
-      await retotal(tx, ctx.companyId, payslipId);
       await clearCalculation(tx, ctx.companyId, id);
       await audit(tx, ctx, "Action", `payroll ${run.number}`, `Added component ${c.code}`);
     }),
@@ -268,7 +294,6 @@ export const runsService = {
         where: { id: lineId },
         data: { ...input, manual: true, amount: money(new Decimal(input.unit).times(input.rate)).toFixed(2) },
       });
-      await retotal(tx, ctx.companyId, line.payslipId);
       await clearCalculation(tx, ctx.companyId, id);
       await audit(tx, ctx, "Action", `payroll ${run.number}`, `Changed component ${line.code}`);
     }),
@@ -280,9 +305,9 @@ export const runsService = {
       if (!line) throw AppError.notFound();
       if (line.code === "E001") throw AppError.badRequest("Basic Salary cannot be removed.");
       await tx.payslipLine.delete({ where: { id: lineId } });
-      await retotal(tx, ctx.companyId, line.payslipId);
       // Removing a calculated line is a deliberate override; recalculating would restore it.
-      if (!line.code.startsWith("S")) await clearCalculation(tx, ctx.companyId, id);
+      if (line.code.startsWith("S")) await retotal(tx, ctx.companyId, line.payslipId);
+      else await clearCalculation(tx, ctx.companyId, id);
       await audit(tx, ctx, "Action", `payroll ${run.number}`, `Removed ${line.code}`);
     }),
 

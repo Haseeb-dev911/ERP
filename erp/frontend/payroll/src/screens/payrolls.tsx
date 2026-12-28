@@ -1,5 +1,5 @@
 "use client";
-import Link from "next/link";
+import { PageLink } from "@/components/page-link";
 import { useState } from "react";
 import { toast } from "sonner";
 import { askConfirm } from "@/components/confirm";
@@ -35,7 +35,7 @@ export function Payrolls() {
       </PageHeader>
       <DataTable source={{ ...runs, data }} empty="No payrolls yet." search={(r) => monthName(r.month)} columns={[
         { head: "No.", cell: (r) => r.number },
-        { head: "Month", cell: (r) => <Link className="link" href={`${page}/payrolls/${r.id}`}>{monthName(r.month)}</Link> },
+        { head: "Month", cell: (r) => <PageLink className="link" href={`${page}/payrolls/${r.id}`}>{monthName(r.month)}</PageLink> },
         { head: "Employees", num: true, cell: (r) => r.employees },
         { head: "Earnings", num: true, cell: (r) => money(r.earnings) },
         { head: "Deductions", num: true, cell: (r) => money(r.deductions) },

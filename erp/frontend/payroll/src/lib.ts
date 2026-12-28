@@ -8,7 +8,7 @@ export function useCompany() {
   return { companyId, api: `/payroll/companies/${companyId}`, page: `/payroll/${companyId}` };
 }
 
-export const useList = <T>(resource: string) => useGet<T[]>(`${useCompany().api}/${resource}`);
+export const useList = <T>(resource: string, enabled = true) => useGet<T[]>(`${useCompany().api}/${resource}`, enabled);
 
 type Name = { firstName: string; lastName?: string | null };
 export interface Company { id: string; name: string }

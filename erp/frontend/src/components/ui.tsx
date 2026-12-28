@@ -5,6 +5,10 @@ import { createPortal } from "react-dom";
 import { toast } from "sonner";
 import { download } from "@/lib/api";
 
+/** What a screen shows until its record is there: loading, or why it is not coming. */
+export const Pending = ({ error }: { error?: Error | null }) =>
+  error ? <p className="error" role="alert">{error.message}</p> : <p className="muted">Loading…</p>;
+
 export function PageHeader({ title, hint, children }: { title: string; hint?: string; children?: ReactNode }) {
   return (
     <header className="no-print enter mb-5 flex flex-wrap items-end justify-between gap-3">

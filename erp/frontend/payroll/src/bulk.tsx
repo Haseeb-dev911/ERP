@@ -1,5 +1,5 @@
 "use client";
-import { useState } from "react";
+import { memo, useCallback, useDeferredValue, useState } from "react";
 import { useSend } from "@/components/form";
 import { Modal } from "@/components/ui";
 import { money, trim } from "@/lib/format";
@@ -65,10 +65,12 @@ export function BulkModal({ path, people, holders: given, onClose }: {
   const allShown = visible.length > 0 && visible.every((p) => picked.has(p.id));
 
   // A row's own entry wins, then the figure for everyone, then what the employee has now.
-  const figures = (id: string): Figures => ({
-    unit: edits[id]?.unit ?? (shared.unit || trim(holders?.[id]?.unit) || "1"),
-    rate: edits[id]?.rate ?? (shared.rate || trim(holders?.[id]?.rate)),
+  const figures = (id: string, everyone = shared): Figures => ({
+    unit: edits[id]?.unit ?? (everyone.unit || trim(holders?.[id]?.unit) || "1"),
+    rate: edits[id]?.rate ?? (everyone.rate || trim(holders?.[id]?.rate)),
   });
+  // Hundreds of rows follow "For everyone"; they catch up after the box being typed in.
+  const rowsShared = useDeferredValue(shared);
 
   const restart = () => {
     setEdits({});
@@ -76,11 +78,12 @@ export function BulkModal({ path, people, holders: given, onClose }: {
     setShared({ unit: "", rate: "" });
     setFailure("");
   };
-  const toggle = (ids: string[], on: boolean) => setPicked((old) => {
+  const toggle = useCallback((ids: string[], on: boolean) => setPicked((old) => {
     const next = new Set(old);
     ids.forEach((id) => (on ? next.add(id) : next.delete(id)));
     return next;
-  });
+  }), []);
+  const edit = useCallback((id: string, key: keyof Figures, value: string) => setEdits((e) => ({ ...e, [id]: { ...e[id], [key]: value } })), []);
 
   const post = async () => {
     setFailure("");
@@ -108,9 +111,6 @@ export function BulkModal({ path, people, holders: given, onClose }: {
       <option value="">All {label.toLowerCase()}s</option>
       {[...new Set(names)].sort().map((n) => <option key={n} value={n}>{n}</option>)}
     </select>
-  );
-  const figureInput = (label: string, value: string, set: (v: string) => void, placeholder?: string) => (
-    <input className="input !w-24 text-right" inputMode="decimal" aria-label={label} placeholder={placeholder} value={value} onChange={(e) => set(e.target.value)} />
   );
 
   return (
@@ -145,8 +145,8 @@ export function BulkModal({ path, people, holders: given, onClose }: {
             {action !== "delete" && (
               <div className="mt-3 flex flex-wrap items-center gap-2">
                 <span className="muted">For everyone:</span>
-                {figureInput("Units for everyone", shared.unit, (unit) => { setShared({ ...shared, unit }); setEdits({}); }, "Units")}
-                {figureInput("Rate for everyone", shared.rate, (rate) => { setShared({ ...shared, rate }); setEdits({}); }, "Rate")}
+                <FigureInput label="Units for everyone" placeholder="Units" value={shared.unit} onChange={(unit) => { setShared({ ...shared, unit }); setEdits({}); }} />
+                <FigureInput label="Rate for everyone" placeholder="Rate" value={shared.rate} onChange={(rate) => { setShared({ ...shared, rate }); setEdits({}); }} />
               </div>
             )}
             <div className="mt-3 max-h-64 overflow-auto">
@@ -159,26 +159,8 @@ export function BulkModal({ path, people, holders: given, onClose }: {
                 </thead>
                 <tbody>
                   {visible.map((p) => {
-                    const f = action === "delete" ? { unit: trim(holders[p.id]!.unit), rate: trim(holders[p.id]!.rate) } : figures(p.id);
-                    return (
-                      <tr key={p.id}>
-                        <td>
-                          <label className="flex items-center gap-2">
-                            <input type="checkbox" checked={picked.has(p.id)} onChange={(e) => toggle([p.id], e.target.checked)} />
-                            <span>{p.code} · {p.name}{p.note && <span className="muted"> ({p.note})</span>}</span>
-                          </label>
-                        </td>
-                        {action === "delete" ? (
-                          <><td className="num">{f.unit}</td><td className="num">{f.rate}</td></>
-                        ) : (
-                          <>
-                            <td className="num">{figureInput(`Units for ${p.name}`, f.unit, (unit) => setEdits((e) => ({ ...e, [p.id]: { ...e[p.id], unit } })))}</td>
-                            <td className="num">{figureInput(`Rate for ${p.name}`, f.rate, (rate) => setEdits((e) => ({ ...e, [p.id]: { ...e[p.id], rate } })))}</td>
-                          </>
-                        )}
-                        <td className="num">{amount(f.unit, f.rate)}</td>
-                      </tr>
-                    );
+                    const f = action === "delete" ? { unit: trim(holders[p.id]!.unit), rate: trim(holders[p.id]!.rate) } : figures(p.id, rowsShared);
+                    return <BulkRow key={p.id} person={p} unit={f.unit} rate={f.rate} checked={picked.has(p.id)} fixed={action === "delete"} onToggle={toggle} onEdit={edit} />;
                   })}
                 </tbody>
               </table>
@@ -198,3 +180,35 @@ export function BulkModal({ path, people, holders: given, onClose }: {
     </Modal>
   );
 }
+
+const FigureInput = ({ label, value, onChange, placeholder }: { label: string; value: string; onChange: (value: string) => void; placeholder?: string }) => (
+  <input className="input !w-24 text-right" inputMode="decimal" aria-label={label} placeholder={placeholder} value={value} onChange={(e) => onChange(e.target.value)} />
+);
+
+const BulkRow = memo(function BulkRow({ person: p, unit, rate, checked, fixed, onToggle, onEdit }: {
+  person: Person; unit: string; rate: string; checked: boolean;
+  /** Being removed, so the figures are only shown. */
+  fixed: boolean;
+  onToggle: (ids: string[], on: boolean) => void;
+  onEdit: (id: string, key: keyof Figures, value: string) => void;
+}) {
+  return (
+    <tr>
+      <td>
+        <label className="flex items-center gap-2">
+          <input type="checkbox" checked={checked} onChange={(e) => onToggle([p.id], e.target.checked)} />
+          <span>{p.code} · {p.name}{p.note && <span className="muted"> ({p.note})</span>}</span>
+        </label>
+      </td>
+      {fixed ? (
+        <><td className="num">{unit}</td><td className="num">{rate}</td></>
+      ) : (
+        <>
+          <td className="num"><FigureInput label={`Units for ${p.name}`} value={unit} onChange={(v) => onEdit(p.id, "unit", v)} /></td>
+          <td className="num"><FigureInput label={`Rate for ${p.name}`} value={rate} onChange={(v) => onEdit(p.id, "rate", v)} /></td>
+        </>
+      )}
+      <td className="num">{amount(unit, rate)}</td>
+    </tr>
+  );
+});

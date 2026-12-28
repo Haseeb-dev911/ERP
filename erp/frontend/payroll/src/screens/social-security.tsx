@@ -4,7 +4,7 @@ import { useForm, useFieldArray, useWatch } from "react-hook-form";
 import { DraftNotice } from "@/components/draft-notice";
 import { Box, controlProps, RequiredNote } from "@/components/field";
 import { Drafted, placeErrors, useAutosave, useSend } from "@/components/form";
-import { PageHeader } from "@/components/ui";
+import { PageHeader, Pending } from "@/components/ui";
 import { trim } from "@/lib/format";
 import { focusFirstInvalid } from "@/lib/focus";
 import { useGet } from "@/lib/query";
@@ -29,7 +29,7 @@ export function SocialSecurity() {
         <Drafted<Form> form={`${api}/rates/social-security`} initial={toForm(q.data)}>
           {(draft, initial) => <Schemes draft={draft} initial={initial} />}
         </Drafted>
-      ) : <p className="muted">{q.error?.message ?? "Loading…"}</p>}
+      ) : <Pending error={q.error} />}
     </>
   );
 }

@@ -40,9 +40,11 @@ Not cached: employees, payroll runs, dashboard, business information, signatures
 
 - **Keys:** `erp:<NODE_ENV>:<epoch>:<scope>:<version>:<key>`, where scope is `company:<id>` or `user:<id>`. Ownership is checked before the cache is read.
 - **Invalidation:** every write under a company bumps that company's version before the response is sent (`middleware/invalidate-cache.ts`); creating a company bumps the user's. Old entries expire by TTL.
-- **Failure:** with no `REDIS_URL`, or Redis down or slower than 500 ms, reads go to the database. After a reconnect the epoch is bumped, so nothing cached before the outage is served.
+- **Failure:** with no `REDIS_URL`, or Redis down or slower than 500 ms, reads go to the database, and a slow Redis is left alone for 5 s. One warning is printed per outage and one line when it ends. After a reconnect the epoch is bumped, so nothing cached before the outage is served.
 - **Limit:** with several API instances, if only one loses Redis, the others can serve its writes' old values until it reconnects or the TTL ends.
 - Changes made directly in the database appear after the TTL.
 
 ### Setup
-On Windows, install [Memurai](https://www.memurai.com/) (Redis-compatible, runs as a service on port 6379). Elsewhere, install Redis. Then set `REDIS_URL=redis://127.0.0.1:6379` in `backend/.env` and restart the API. A hosted server takes `rediss://USER:PASSWORD@HOST:PORT`.
+With Docker: `docker compose up -d` in `erp/` (`docker-compose.yml`: this machine only, restarts with Docker). Without Docker, on Windows use [Memurai](https://www.memurai.com/); its free Developer edition shuts itself down after running for a long stretch, so restart the service when the API warns that Redis is unavailable. Only one of the two can hold port 6379. Then set `REDIS_URL=redis://127.0.0.1:6379` in `backend/.env` and restart the API. A hosted server takes `rediss://USER:PASSWORD@HOST:PORT`.
+## Database transactions
+Every tenant query runs in `withTenant` (one transaction, one connection, RLS). `database/serial-transactions.ts` makes a transaction's queries wait their turn, because Prisma 7.10 sends the relations of an `include` in parallel on that one connection. Stable Prisma 7.11 is expected to do this itself; then delete the file and keep `payroll/tests/pg-concurrency.test.ts`. The pool gives up connecting after 10 s. No indexes were added with the query batching: the cost was the number of queries, not slow ones.

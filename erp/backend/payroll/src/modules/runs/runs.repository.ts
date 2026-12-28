@@ -1,8 +1,10 @@
 import type { Tx } from "../../../../src/database/prisma";
 
 export const runsRepository = {
-  list: (tx: Tx, companyId: string) =>
-    tx.payrollRun.findMany({ where: { companyId }, include: { payslips: true }, orderBy: { month: "desc" } }),
+  list: (tx: Tx, companyId: string) => tx.payrollRun.findMany({ where: { companyId }, orderBy: { month: "desc" } }),
+  /** Summed in the database, so the list never loads the payslips themselves. */
+  totals: (tx: Tx, companyId: string) =>
+    tx.payslip.groupBy({ by: ["runId"], where: { companyId }, _count: true, _sum: { earnings: true, deductions: true, employerCost: true, net: true } }),
   find: (tx: Tx, companyId: string, id: string) =>
     tx.payrollRun.findFirst({
       where: { companyId, id },

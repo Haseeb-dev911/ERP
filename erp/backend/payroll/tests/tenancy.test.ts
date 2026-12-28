@@ -89,7 +89,6 @@ describe("multi-tenancy", () => {
   });
 
   it("refuses another user's company on every payroll route", async () => {
-    const id = randomUUID();
     const reads = [
       "/dashboard", "/logs", "/business", "/business/logo", "/departments", "/designations", "/accounts", "/components",
       "/employees", `/employees/${employeeId}`, "/rates/statutory", "/rates/tax-slabs?taxYear=2026", "/rates/social-security",

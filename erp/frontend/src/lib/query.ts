@@ -1,8 +1,9 @@
 "use client";
 import { useQuery, useQueryClient, type Query, type QueryClient } from "@tanstack/react-query";
+import { useEffect, useState } from "react";
 import { toast } from "sonner";
 import { useAuthStore } from "@/features/auth/store/auth-store";
-import { api, ApiError } from "./api";
+import { api, apiFile, ApiError } from "./api";
 
 // Lookup data that changes only when someone edits it.
 const STABLE = new Set(["departments", "designations", "accounts", "components", "rates", "business", "print-templates", "signatures"]);
@@ -17,16 +18,45 @@ function queryKey(userId: string | undefined, path: string) {
   return ["api", userId, ...route!.split("/").filter(Boolean), ...(search ? [search] : [])];
 }
 
-/** `fresh` refetches on every mount: for screens that copy the data into a form. */
-export function useGet<T>(path: string, enabled = true, { fresh = false } = {}) {
-  const userId = useAuthStore((s) => s.user?.id);
+const staleTime = (path: string) => {
   const resource = COMPANY.exec(path)?.[2];
-  return useQuery({
-    queryKey: queryKey(userId, path),
+  return resource && STABLE.has(resource) ? { staleTime: 5 * 60_000 } : {};
+};
+
+/**
+ * `fresh` refetches on every mount: for screens that copy the data into a form.
+ * `keepPrevious` shows the last page of the same company while the next one loads.
+ */
+export function useGet<T>(path: string, enabled = true, { fresh = false, keepPrevious = false } = {}) {
+  const userId = useAuthStore((s) => s.user?.id);
+  const key = queryKey(userId, path);
+  return useQuery<T>({
+    queryKey: key,
     queryFn: () => api<T>(path),
     enabled,
-    ...(fresh ? { staleTime: 0 } : resource && STABLE.has(resource) ? { staleTime: 5 * 60_000 } : {}),
+    ...(fresh ? { staleTime: 0 } : staleTime(path)),
+    // Never across accounts, companies or resources.
+    placeholderData: keepPrevious
+      ? (previous, query) => ([1, 4, 5].every((i) => query?.queryKey[i] === key[i]) ? previous : undefined)
+      : undefined,
   });
+}
+
+/** An image from the API as an object URL, cached like any other read. */
+export function useFileUrl(path: string, enabled = true) {
+  const userId = useAuthStore((s) => s.user?.id);
+  const { data, error } = useQuery({ queryKey: queryKey(userId, path), queryFn: () => apiFile(path), enabled, ...staleTime(path) });
+  const [url, setUrl] = useState("");
+  useEffect(() => {
+    if (!data || !enabled) return;
+    const made = URL.createObjectURL(data);
+    setUrl(made);
+    return () => {
+      URL.revokeObjectURL(made);
+      setUrl("");
+    };
+  }, [data, enabled]);
+  return { url, error };
 }
 
 // What a write to each resource can change elsewhere. The audit log changes with all of them.
@@ -35,9 +65,10 @@ const AFFECTS: Record<string, string[]> = {
   advances: ["advances", "dashboard", "runs"],
   business: ["business"],
   components: ["components", "employees", "runs"],
-  departments: ["departments", "employees", "dashboard"],
+  departments: ["departments", "employees", "dashboard", "leaves"],
   designations: ["designations", "employees", "dashboard"],
-  employees: ["employees", "departments", "designations", "dashboard", "runs"],
+  // Loans, advances and attendance rows show the employee's name and code.
+  employees: ["employees", "departments", "designations", "dashboard", "runs", "loans", "advances", "leaves"],
   leaves: ["leaves", "runs"],
   loans: ["loans", "dashboard", "runs"],
   "print-templates": ["print-templates"],
@@ -63,10 +94,16 @@ export async function invalidateAfter(client: QueryClient, path: string) {
 export const errorText = (e: unknown) =>
   e instanceof ApiError && e.errors.length ? e.errors.map((x) => x.message).join(" ") : (e as Error).message;
 
+// Writes under way, so a second click cannot send the same thing twice. A different body is a different action.
+const running = new Set<string>();
+
 /** Runs a write, reports the outcome and refreshes what is on screen. */
 export function useAct() {
   const client = useQueryClient();
   return async (path: string, method: string, body?: unknown, done?: string) => {
+    const key = `${method} ${path} ${JSON.stringify(body)}`;
+    if (running.has(key)) return false;
+    running.add(key);
     try {
       await api(path, method, body);
       if (done) toast.success(done);
@@ -76,6 +113,7 @@ export function useAct() {
       return false;
     } finally {
       await invalidateAfter(client, path);
+      running.delete(key);
     }
   };
 }

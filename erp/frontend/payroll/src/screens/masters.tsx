@@ -86,7 +86,6 @@ export function Components() {
   const [form, setForm] = useState<{ row?: Component } | null>(null);
   const system = tab === "SYSTEM";
   const yes = (v: boolean) => (v ? "Yes" : "—");
-  const resource = { EARNING: "components_earnings", DEDUCTION: "components_deductions", SYSTEM: "components_system" }[tab];
   const columns: Column<Component>[] = [
     { head: "Code", cell: (c) => c.code },
     { head: "Name", cell: (c) => c.name },

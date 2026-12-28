@@ -2,7 +2,9 @@
 
 Modular ERP (Accounts, HR, Payroll). 
 ## Run it
-Needs Node.js and PostgreSQL.
+Needs Node.js and PostgreSQL. Redis is optional: `docker compose up -d` in `erp`.
+
+`npm run dev` compiles each page the first time you open it, which takes seconds. To judge speed, run `npm run build` then `npm start` in `erp/frontend`.
 
 `backend` and `frontend` install and run on their own.
 

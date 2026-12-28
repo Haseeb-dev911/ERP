@@ -16,3 +16,5 @@ Base `/api/v1`. Module routes: `/api/v1/payroll/companies/:companyId/<resource>`
 - Money and decimals are strings. Dates are `YYYY-MM-DD`; timestamps ISO-8601 UTC.
 - Validate params, query and body with strict Zod schemas. Express 5: never assign `req.query`.
 - Operations that could duplicate financial records take an `Idempotency-Key` header. [Proposed]
+## Request IDs and errors
+Every response carries `X-Request-Id`; the same id is on the `[API]` and `[ERROR]` terminal lines. Besides validation and permission errors: 413 `PAYLOAD_TOO_LARGE`, 409 on a write conflict, 503 `SERVICE_UNAVAILABLE` when the database cannot be reached. Logs never contain bodies, query strings, cookies or headers.

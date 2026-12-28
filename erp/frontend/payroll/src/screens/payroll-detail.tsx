@@ -1,9 +1,9 @@
 "use client";
-import Link from "next/link";
+import { PageLink } from "@/components/page-link";
 import { useParams, useRouter } from "next/navigation";
 import { useState } from "react";
 import { askConfirm } from "@/components/confirm";
-import { Badge, DataTable, DownloadButton, PageHeader } from "@/components/ui";
+import { Badge, DataTable, DownloadButton, PageHeader, Pending } from "@/components/ui";
 import { money, monthName, trim } from "@/lib/format";
 import { useAct, useGet } from "@/lib/query";
 import { BulkModal, type Holders } from "../bulk";
@@ -28,7 +28,7 @@ export function PayrollDetail() {
   const [busy, setBusy] = useState(false);
   const [slipId, setSlipId] = useState<string | null>(null);
   const run = q.data;
-  if (!run) return <p className="muted">{q.error?.message ?? "Loading…"}</p>;
+  if (!run) return <Pending error={q.error} />;
 
   const open = run.status === "OPEN";
   const month = monthName(run.month);
@@ -49,9 +49,9 @@ export function PayrollDetail() {
   return (
     <>
       <nav aria-label="Breadcrumb" className="no-print mb-2 flex flex-wrap items-center gap-2 text-sm">
-        <Link className="btn" href={`${page}/payrolls`} aria-label="Back to payrolls">← Back</Link>
-        <Link className="link" href={page}>Home</Link><span className="muted">›</span>
-        <Link className="link" href={`${page}/payrolls`}>Payroll</Link><span className="muted">›</span>
+        <PageLink className="btn" href={`${page}/payrolls`} aria-label="Back to payrolls">← Back</PageLink>
+        <PageLink className="link" href={page}>Home</PageLink><span className="muted">›</span>
+        <PageLink className="link" href={`${page}/payrolls`}>Payroll</PageLink><span className="muted">›</span>
         <span aria-current="page">{month}</span>
       </nav>
       <PageHeader title={month} hint={`Payroll ${run.number}`}>

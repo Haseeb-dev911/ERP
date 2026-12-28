@@ -1,8 +1,9 @@
 import { PrismaPg } from "@prisma/adapter-pg";
 import { env } from "../config/env";
 import { PrismaClient, Prisma } from "../generated/prisma/client";
+import { serialiseTransactions } from "./serial-transactions";
 
-export const prisma = new PrismaClient({ adapter: new PrismaPg({ connectionString: env.DATABASE_URL }) });
+export const prisma = new PrismaClient({ adapter: serialiseTransactions(new PrismaPg({ connectionString: env.DATABASE_URL, connectionTimeoutMillis: 10_000 })) });
 
 export type Tx = Prisma.TransactionClient;
 

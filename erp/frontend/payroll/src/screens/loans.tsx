@@ -2,7 +2,7 @@
 import { askConfirm } from "@/components/confirm";
 import { useState } from "react";
 import { FormModal } from "@/components/form";
-import { Badge, DataTable, Modal, PageHeader } from "@/components/ui";
+import { Badge, DataTable, Modal, PageHeader, Pending } from "@/components/ui";
 import { day, fullName, money, sumCents, today, trim } from "@/lib/format";
 import { useAct } from "@/lib/query";
 import { plainNumber } from "@/lib/validation";
@@ -11,11 +11,12 @@ import { accountOptions, options, useCompany, useList, type Account, type Employ
 export function Loans() {
   const { api } = useCompany();
   const loans = useList<Loan>("loans");
-  const employees = useList<Employee>("employees");
-  const accounts = useList<Account>("accounts");
   const act = useAct();
   const [editing, setEditing] = useState<{ row?: Loan } | null>(null);
   const [repaying, setRepaying] = useState<Loan | null>(null);
+  // Only the dialogs need these, and the employee list is large.
+  const employees = useList<Employee>("employees", !!editing);
+  const accounts = useList<Account>("accounts", !!editing || !!repaying);
   const [history, setHistory] = useState<Loan | null>(null);
   return (
     <>
@@ -46,7 +47,10 @@ export function Loans() {
           </div>
         ) },
       ]} />
-      {editing && (
+      {editing && !(employees.data && accounts.data) && (
+        <Modal title={editing.row ? `Edit ${editing.row.reference}` : "New loan"} onClose={() => setEditing(null)}><Pending error={employees.error ?? accounts.error} /></Modal>
+      )}
+      {editing && employees.data && accounts.data && (
         <FormModal title={editing.row ? `Edit ${editing.row.reference}` : "New loan"} path={`${api}/loans${editing.row ? `/${editing.row.id}` : ""}`}
           method={editing.row ? "PUT" : "POST"} onClose={() => setEditing(null)}
           defaults={editing.row ? {
@@ -64,7 +68,10 @@ export function Loans() {
             { name: "notes", label: "Notes", type: "textarea" },
           ]} />
       )}
-      {repaying && (
+      {repaying && !accounts.data && (
+        <Modal title={`Repayment · ${repaying.reference}`} onClose={() => setRepaying(null)}><Pending error={accounts.error} /></Modal>
+      )}
+      {repaying && accounts.data && (
         <FormModal title={`Repayment · ${repaying.reference}`} path={`${api}/loans/${repaying.id}/repayments`} onClose={() => setRepaying(null)} defaults={{ date: today() }}
           fields={[
             { name: "date", label: "Date", type: "date", required: true },

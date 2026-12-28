@@ -1,5 +1,5 @@
 "use client";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { DataTable, PageHeader, type Column } from "@/components/ui";
 import { useGet } from "@/lib/query";
 import { useCompany } from "../lib";
@@ -15,12 +15,23 @@ const LOG_COLUMNS: Column<Log>[] = [
   { head: "IP", cell: (l) => l.ip ?? "—" },
 ];
 
+/** The value, once it has stopped changing for a moment. */
+function useSettled<T>(value: T, delay = 300) {
+  const [settled, setSettled] = useState(value);
+  useEffect(() => {
+    const timer = setTimeout(() => setSettled(value), delay);
+    return () => clearTimeout(timer);
+  }, [value, delay]);
+  return settled;
+}
+
 export function Logs() {
   const { api } = useCompany();
   const [page, setPage] = useState(1);
   const [filter, setFilter] = useState({ user: "", event: "", record: "", from: "", to: "" });
-  const query = new URLSearchParams(Object.entries({ ...filter, page: String(page) }).filter(([, v]) => v));
-  const q = useGet<{ items: Log[]; total: number }>(`${api}/logs?${query}`);
+  const typed = useSettled(filter);
+  const query = new URLSearchParams(Object.entries({ ...typed, page: String(page) }).filter(([, v]) => v));
+  const q = useGet<{ items: Log[]; total: number }>(`${api}/logs?${query}`, true, { keepPrevious: true });
   const set = (key: keyof typeof filter, value: string) => { setFilter((f) => ({ ...f, [key]: value })); setPage(1); };
   const input = (key: keyof typeof filter, label: string, type = "text") => (
     <label><span className="label">{label}</span><input className="input !w-40" type={type} value={filter[key]} onChange={(e) => set(key, e.target.value)} /></label>

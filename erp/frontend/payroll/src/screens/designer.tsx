@@ -1,21 +1,20 @@
 "use client";
-import Link from "next/link";
+import { PageLink } from "@/components/page-link";
 import { useParams } from "next/navigation";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useState } from "react";
 import { toast } from "sonner";
 import { DraftNotice } from "@/components/draft-notice";
 import { Box, controlProps, RequiredNote } from "@/components/field";
 import { Drafted, useSend } from "@/components/form";
-import { PageHeader } from "@/components/ui";
+import { PageHeader, Pending } from "@/components/ui";
 import { apiFile } from "@/lib/api";
 import { errorText, useGet } from "@/lib/query";
 import type { FormDraft } from "@/lib/use-draft";
 import { serverErrors, useErrors } from "@/lib/use-errors";
 import { problem } from "@/lib/validation";
 import { useCompany, useList } from "../lib";
+import { FieldRows, type Row } from "../printing/field-rows";
 
-type Zone = "left" | "center" | "right";
-interface Row { key: string; show: boolean; zone?: Zone }
 interface Signer { show: boolean; name: string; label: string; signatureId: string | null }
 interface Settings {
   title: string; pageSize: string; orientation: string; margins: Record<"top" | "right" | "bottom" | "left", number | string>;
@@ -24,11 +23,6 @@ interface Settings {
   showNet: boolean; showEmployer: boolean; footerNote: string; signatures: Signer[];
 }
 
-const LABELS: Record<string, string> = {
-  logo: "Logo", businessName: "Business name", branch: "Branch", address: "Address", phone: "Phone", mobile: "Mobile", email: "Email", website: "Website",
-  ntn: "NTN", stn: "STN", code: "Employee code", name: "Name", department: "Department", designation: "Designation", month: "Payroll month",
-  year: "Year", period: "Pay period", periodFrom: "Period from", periodTo: "Period to", cnic: "CNIC", joiningDate: "Joining date", paymentMethod: "Payment method",
-};
 const TABS = ["Style", "Header & footer", "Document header", "Summary"] as const;
 
 export function Designer() {
@@ -36,40 +30,11 @@ export function Designer() {
   const { templateId } = useParams<{ templateId: string }>();
   const q = useGet<{ id: string; name: string; settings: Settings }>(`${api}/print-templates/${templateId}`, true, { fresh: true });
   const template = q.data;
-  if (!template || !q.isFetchedAfterMount) return <p className="muted">{q.error?.message ?? "Loading…"}</p>;
+  if (!template || !q.isFetchedAfterMount) return <Pending error={q.error} />;
   return (
     <Drafted<Settings> key={template.id} form={`${api}/print-templates/${template.id}`} initial={template.settings}>
       {(draft, saved) => <Editor id={template.id} name={template.name} saved={saved} draft={draft} />}
     </Drafted>
-  );
-}
-
-/** Reorder by dragging, or with the arrow buttons. */
-function Rows({ rows, zones, onChange }: { rows: Row[]; zones?: boolean; onChange: (rows: Row[]) => void }) {
-  const dragged = useRef<number | null>(null);
-  const move = (from: number, to: number) => {
-    if (to < 0 || to >= rows.length) return;
-    const next = [...rows];
-    next.splice(to, 0, ...next.splice(from, 1));
-    onChange(next);
-  };
-  const set = (i: number, patch: Partial<Row>) => onChange(rows.map((r, j) => (j === i ? { ...r, ...patch } : r)));
-  return (
-    <ul>
-      {rows.map((r, i) => (
-        <li key={r.key} draggable onDragStart={() => (dragged.current = i)} onDragOver={(e) => e.preventDefault()}
-          onDrop={() => dragged.current !== null && move(dragged.current, i)} className="flex cursor-grab items-center gap-2 border-b py-1.5" style={{ borderColor: "var(--line)" }}>
-          <label className="flex flex-1 items-center gap-2"><input type="checkbox" checked={r.show} onChange={(e) => set(i, { show: e.target.checked })} />{LABELS[r.key]}</label>
-          {zones && (
-            <select className="input !w-24" aria-label={`${LABELS[r.key]} position`} value={r.zone} onChange={(e) => set(i, { zone: e.target.value as Zone })}>
-              <option value="left">Left</option><option value="center">Centre</option><option value="right">Right</option>
-            </select>
-          )}
-          <button type="button" className="btn" aria-label={`Move ${LABELS[r.key]} up`} onClick={() => move(i, i - 1)}>↑</button>
-          <button type="button" className="btn" aria-label={`Move ${LABELS[r.key]} down`} onClick={() => move(i, i + 1)}>↓</button>
-        </li>
-      ))}
-    </ul>
   );
 }
 
@@ -83,15 +48,18 @@ function Editor({ id, name, saved, draft }: { id: string; name: string; saved: S
   useEffect(() => keep(s), [s, keep]);
   const [tab, setTab] = useState<(typeof TABS)[number]>("Style");
   const [preview, setPreview] = useState("");
+  const [busy, setBusy] = useState<"preview" | "save" | null>(null);
+  useEffect(() => () => { if (preview) URL.revokeObjectURL(preview); }, [preview]);
   const set = <K extends keyof Settings>(key: K, value: Settings[K]) => setS((v) => ({ ...v, [key]: value }));
 
   const refresh = async (settings: Settings) => {
+    setBusy("preview");
     try {
-      const url = URL.createObjectURL(await apiFile(`${api}/print-templates/preview`, "POST", settings));
-      setPreview((old) => { if (old) URL.revokeObjectURL(old); return url; });
+      setPreview(URL.createObjectURL(await apiFile(`${api}/print-templates/preview`, "POST", settings)));
     } catch (e) {
       toast.error(errorText(e));
     }
+    setBusy(null);
   };
   // eslint-disable-next-line react-hooks/exhaustive-deps
   useEffect(() => { refresh(s); }, []);
@@ -106,6 +74,7 @@ function Editor({ id, name, saved, draft }: { id: string; name: string; saved: S
     // The invalid fields are on the Style tab.
     if (Object.values(found).some(Boolean)) setTab("Style");
     if (!valid(found)) return;
+    setBusy("save");
     try {
       await send(`${api}/print-templates/${id}`, "PUT", { settings: s }, "Design saved.");
       draft.commit(s);
@@ -114,6 +83,7 @@ function Editor({ id, name, saved, draft }: { id: string; name: string; saved: S
       if (Object.keys(fields).length) show(fields);
       else toast.error(errorText(e));
     }
+    setBusy(null);
   };
 
   const check = (key: "pageNumbers" | "headerEveryPage" | "footerLastPage" | "footerEveryPage" | "showNet" | "showEmployer", label: string) => (
@@ -130,11 +100,11 @@ function Editor({ id, name, saved, draft }: { id: string; name: string; saved: S
 
   return (
     <>
-      <Link className="link" href={`${page}/printing`}>← Payslip design</Link>
+      <PageLink className="link" href={`${page}/printing`}>← Payslip design</PageLink>
       <PageHeader title={name}>
         <button className="btn" onClick={() => { draft.discard(); setS(saved); clear(); }}>Undo changes</button>
-        {<button className="btn" onClick={() => refresh(s)}>Refresh preview</button>}
-        <button className="btn btn-primary" onClick={save}>Save design</button>
+        <button className="btn" disabled={!!busy} onClick={() => refresh(s)}>Refresh preview</button>
+        <button className="btn btn-primary" disabled={!!busy} onClick={save}>{busy === "save" ? "Saving…" : "Save design"}</button>
       </PageHeader>
       <DraftNotice show={draft.restored} outdated={draft.outdated} className="mb-3" onDiscard={() => { draft.discard(); setS(saved); clear(); void refresh(saved); }} />
       <div className="grid gap-4 xl:grid-cols-2">
@@ -159,11 +129,11 @@ function Editor({ id, name, saved, draft }: { id: string; name: string; saved: S
             )}
             {tab === "Header & footer" && (
               <>
-                <Rows rows={s.headerFields} zones onChange={(r) => set("headerFields", r)} />
+                <FieldRows rows={s.headerFields} zones onChange={(r) => set("headerFields", r)} />
                 <label className="block"><span className="label">Business footer</span><textarea className="input" maxLength={500} rows={2} value={s.businessFooter} onChange={(e) => set("businessFooter", e.target.value)} /></label>
               </>
             )}
-            {tab === "Document header" && <Rows rows={s.documentFields} onChange={(r) => set("documentFields", r)} />}
+            {tab === "Document header" && <FieldRows rows={s.documentFields} onChange={(r) => set("documentFields", r)} />}
             {tab === "Summary" && (
               <>
                 {check("showNet", "Show net salary")}

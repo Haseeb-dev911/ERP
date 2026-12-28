@@ -1,25 +1,20 @@
 "use client";
 import { askConfirm } from "@/components/confirm";
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import { Box, controlProps, RequiredNote } from "@/components/field";
 import { useSend } from "@/components/form";
 import { readImage } from "@/components/files";
 import { Badge, DataTable, Modal, PageHeader } from "@/components/ui";
-import { apiFile } from "@/lib/api";
 import { day } from "@/lib/format";
-import { useAct } from "@/lib/query";
+import { useAct, useFileUrl } from "@/lib/query";
 import { serverErrors, useErrors } from "@/lib/use-errors";
 import { useCompany, useList } from "../lib";
 
 interface Signature { id: string; name: string; active: boolean; createdAt: string }
 
 function Picture({ path, alt }: { path: string; alt: string }) {
-  const [url, setUrl] = useState("");
-  useEffect(() => {
-    let made = "";
-    apiFile(path).then((blob) => setUrl((made = URL.createObjectURL(blob))));
-    return () => URL.revokeObjectURL(made);
-  }, [path]);
+  const { url, error } = useFileUrl(path);
+  if (error) return <span className="error">Image unavailable</span>;
   // eslint-disable-next-line @next/next/no-img-element
   return url ? <img src={url} alt={alt} className="h-10 max-w-32 rounded bg-white object-contain" /> : null;
 }
@@ -34,9 +29,11 @@ export function Signatures() {
   const send = useSend();
   const { errors, check, show, clear } = useErrors();
   const [failure, setFailure] = useState("");
+  const [busy, setBusy] = useState(false);
   const save = async () => {
     setFailure("");
     if (!check({ name: !name.trim() && "This field is required.", image: !file ? "Choose an image." : file.size > 2 * 1024 * 1024 && "The image must be at most 2 MB." })) return;
+    setBusy(true);
     try {
       await send(`${api}/signatures`, "POST", { name, image: await readImage(file!) }, "Signature saved.");
       setAdding(false);
@@ -45,6 +42,7 @@ export function Signatures() {
       if (fields.name || fields.image) show(fields);
       else setFailure((e as Error).message);
     }
+    setBusy(false);
   };
   return (
     <>
@@ -73,7 +71,7 @@ export function Signatures() {
               <input type="file" accept="image/png,image/jpeg,image/webp" className="input" onChange={(e) => setFile(e.target.files?.[0] ?? null)} {...controlProps("image", errors.image, true)} />
             </Box>
             {failure && <p className="error" role="alert">{failure}</p>}
-            <div className="flex items-center justify-between"><RequiredNote /><button className="btn btn-primary" onClick={save}>Save</button></div>
+            <div className="flex items-center justify-between"><RequiredNote /><button className="btn btn-primary" disabled={busy} onClick={save}>{busy ? "Saving…" : "Save"}</button></div>
           </div>
         </Modal>
       )}

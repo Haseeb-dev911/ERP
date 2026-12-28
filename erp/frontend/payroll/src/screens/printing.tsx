@@ -1,7 +1,6 @@
 "use client";
 import { askConfirm } from "@/components/confirm";
-import Link from "next/link";
-import { useRouter } from "next/navigation";
+import { PageLink } from "@/components/page-link";
 import { useState } from "react";
 import { FormModal } from "@/components/form";
 import { Badge, DataTable, PageHeader } from "@/components/ui";
@@ -14,7 +13,6 @@ export function Printing() {
   const { api, page } = useCompany();
   const rows = useList<Template>("print-templates");
   const act = useAct();
-  const router = useRouter();
   const [adding, setAdding] = useState(false);
   const change = (t: Template, body: object) => act(`${api}/print-templates/${t.id}`, "PUT", body, "Saved.");
   return (
@@ -23,7 +21,7 @@ export function Printing() {
         {<button className="btn btn-primary" onClick={() => setAdding(true)}>New template</button>}
       </PageHeader>
       <DataTable source={rows} empty="No templates yet." columns={[
-        { head: "Name", cell: (t) => <><Link className="link" href={`${page}/printing/${t.id}`}>{t.name}</Link>{t.isDefault && <span className="badge badge-info ml-2">Default</span>}</> },
+        { head: "Name", cell: (t) => <><PageLink className="link" href={`${page}/printing/${t.id}`}>{t.name}</PageLink>{t.isDefault && <span className="badge badge-info ml-2">Default</span>}</> },
         { head: "Page", cell: (t) => `${t.settings.pageSize} ${t.settings.orientation}` },
         { head: "Status", cell: (t) => <Badge value={t.active ? "ACTIVE" : "INACTIVE"} /> },
         { head: "", cell: (t) => (
@@ -36,7 +34,7 @@ export function Printing() {
         ) },
       ]} />
       {adding && <FormModal title="New template" path={`${api}/print-templates`} fields={[{ name: "name", label: "Template name", required: true, wide: true }]}
-        onClose={() => { setAdding(false); router.refresh(); }} />}
+        onClose={() => setAdding(false)} />}
     </>
   );
 }

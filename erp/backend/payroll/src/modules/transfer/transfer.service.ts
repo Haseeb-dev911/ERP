@@ -7,7 +7,8 @@ import { nextCode } from "../../setup";
 import { isoDate, readSheet, rowErrors, workbook, type Upload } from "../../shared/sheet";
 import { employeeSchema, type EmployeeInput } from "../employees/employees.validation";
 import { money } from "../runs/engine";
-import { markOpenRunStale, retotal } from "../runs/stale";
+import { runSummaries } from "../runs/runs.service";
+import { markOpenRunStale } from "../runs/stale";
 import { DATE_FIELDS, EMPLOYEE_COLUMNS, FLAG_FIELDS } from "./employee-columns";
 import type { Bulk } from "./transfer.validation";
 
@@ -89,7 +90,6 @@ export const transferService = {
           if (line) await tx.payslipLine.update({ where: { id: line.id }, data: values });
           else await tx.payslipLine.create({ data: { ...values, companyId, payslipId: slip.id, code: c.code, name: c.name, kind: c.kind as "EARNING" | "DEDUCTION", accountId: c.accountId } });
         }
-        await retotal(tx, companyId, slip.id);
         changed++;
       }
       if (changed) await markOpenRunStale(tx, companyId);
@@ -130,7 +130,6 @@ export const transferService = {
       for (const h of columns) if (!components.has(h.split(" ")[0]!)) errors.push({ field: "Header", message: `Unknown component "${h}".` });
 
       let changed = 0;
-      const touched = new Set<string>();
       const listed = new Set<string>();
       for (const { row, values } of rows) {
         const bad = (message: string) => errors.push({ field: `Row ${row}`, message });
@@ -154,14 +153,12 @@ export const transferService = {
             if (zero) { if (line) await tx.payslipLine.delete({ where: { id: line.id } }); }
             else if (line) await tx.payslipLine.update({ where: { id: line.id }, data });
             else await tx.payslipLine.create({ data: { ...data, companyId, payslipId: slip.id, code: c.code, name: c.name, kind: c.kind as "EARNING" | "DEDUCTION", accountId: c.accountId } });
-            touched.add(slip.id);
           } else if (zero) await tx.employeeComponent.deleteMany({ where: { companyId, employeeId: employee.id, componentId: c.id } });
           else await setRecurring(tx, companyId, employee.id, c.id, "1", amount);
           changed++;
         }
       }
       if (errors.length) throw rowErrors(errors); // rolls the whole import back
-      for (const id of touched) await retotal(tx, companyId, id);
       if (run) await markOpenRunStale(tx, companyId);
       await audit(tx, ctx, "Action", run ? `payroll ${run.number}` : "employees", `Imported ${changed} component value(s)`);
       return { changed };
@@ -294,12 +291,10 @@ export const transferService = {
 
   exportRuns: (ctx: Ctx) =>
     withTenant(ctx.companyId, async (tx) => {
-      const rows = await tx.payrollRun.findMany({ where: { companyId: ctx.companyId }, include: { payslips: true }, orderBy: { month: "desc" } });
-      const sum = (r: (typeof rows)[number], k: "earnings" | "deductions" | "employerCost" | "net") =>
-        r.payslips.reduce((s, p) => s.plus(p[k].toString()), new Decimal(0)).toFixed(2);
+      const rows = await runSummaries(tx, ctx.companyId);
       await audit(tx, ctx, "Action", "payrolls", "Exported payroll list");
       return workbook("Payrolls", ["No.", "From", "To", "Tax year", "Employees", "Status", "Earnings", "Deductions", "Employer cost", "Net salaries"],
-        rows.map((r) => [r.number, day(r.periodFrom), day(r.periodTo), `${r.taxYear}-${r.taxYear + 1}`, r.payslips.length, r.status, sum(r, "earnings"), sum(r, "deductions"), sum(r, "employerCost"), sum(r, "net")]),
+        rows.map((r) => [r.number, day(r.periodFrom), day(r.periodTo), `${r.taxYear}-${r.taxYear + 1}`, r.employees, r.status, r.earnings, r.deductions, r.employerCost, r.net]),
         [6, 7, 8, 9]);
     }),
 

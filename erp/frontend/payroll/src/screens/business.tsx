@@ -1,16 +1,15 @@
 "use client";
 import { askConfirm } from "@/components/confirm";
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import { useForm } from "react-hook-form";
 import { DraftNotice } from "@/components/draft-notice";
 import { Box, controlProps, RequiredNote } from "@/components/field";
 import { Drafted, placeErrors, useAutosave, useSend } from "@/components/form";
 import { toast } from "sonner";
 import { readImage } from "@/components/files";
-import { PageHeader } from "@/components/ui";
-import { apiFile } from "@/lib/api";
+import { PageHeader, Pending } from "@/components/ui";
 import { focusFirstInvalid } from "@/lib/focus";
-import { useAct, useGet } from "@/lib/query";
+import { useAct, useFileUrl, useGet } from "@/lib/query";
 import type { FormDraft } from "@/lib/use-draft";
 import { problem } from "@/lib/validation";
 import { useCompany } from "../lib";
@@ -28,7 +27,7 @@ export function Business() {
   return (
     <>
       <PageHeader title="Business information" hint="Shown on payslips." />
-      {q.data && q.isFetchedAfterMount ? <Details data={q.data} /> : <p className="muted">{q.error?.message ?? "Loading…"}</p>}
+      {q.data && q.isFetchedAfterMount ? <Details data={q.data} /> : <Pending error={q.error} />}
     </>
   );
 }
@@ -37,28 +36,24 @@ function Details({ data }: { data: Record<string, string | boolean> }) {
   const { api } = useCompany();
   const act = useAct();
   const { hasLogo, ...info } = data;
-  const [logo, setLogo] = useState("");
-  useEffect(() => {
-    if (!hasLogo) return setLogo("");
-    let url = "";
-    apiFile(`${api}/business/logo`).then((blob) => setLogo((url = URL.createObjectURL(blob))));
-    return () => URL.revokeObjectURL(url);
-  }, [hasLogo, api]);
+  const { url: logo, error: logoError } = useFileUrl(`${api}/business/logo`, !!hasLogo);
 
   const upload = async (file?: File) => {
     if (!file) return;
     if (file.size > 1024 * 1024) return toast.error("The logo must be at most 1 MB.");
-    await act(`${api}/business/logo`, "PUT", { image: await readImage(file) }, "Logo saved.");
+    const image = await readImage(file).catch(() => null);
+    if (!image) return toast.error("The image could not be read.");
+    await act(`${api}/business/logo`, "PUT", { image }, "Logo saved.");
   };
 
   return (
     <div className="max-w-3xl space-y-4">
       <div className="card flex flex-wrap items-center gap-4 p-5">
         {/* eslint-disable-next-line @next/next/no-img-element */}
-        {logo ? <img src={logo} alt="Company logo" className="h-16 max-w-48 object-contain" /> : <span className="muted">No logo</span>}
+        {logo ? <img src={logo} alt="Company logo" className="h-16 max-w-48 object-contain" /> : <span className="muted">{logoError?.message ?? (hasLogo ? "Loading…" : "No logo")}</span>}
         {(
           <label><span className="label">Logo (JPG, PNG or WEBP, up to 1 MB)</span>
-            <input type="file" accept="image/png,image/jpeg,image/webp" className="input" onChange={(e) => upload(e.target.files?.[0])} />
+            <input type="file" accept="image/png,image/jpeg,image/webp" className="input" onChange={(e) => { void upload(e.target.files?.[0]); e.target.value = ""; }} />
           </label>
         )}
         {logo && <button className="link link-danger" onClick={() => askConfirm({ title: "Remove logo?", message: "Documents will print without a logo.", label: "Remove logo", run: () => act(`${api}/business/logo`, "DELETE", undefined, "Logo removed.") })}>Remove logo</button>}

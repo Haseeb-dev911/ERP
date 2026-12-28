@@ -9,6 +9,9 @@ import { env } from "../../config/env";
  * so a reader that loaded old data a moment earlier stores it under a key nobody reads again. The
  * epoch is bumped after every (re)connect, because writes made while Redis was unreachable could
  * not bump their version.
+ *
+ * A Redis that stays connected but stops answering costs one request 500 ms, after which reads
+ * leave it alone for a few seconds instead of every request waiting.
  */
 export function createCache(url: string | undefined, prefix = `erp:${env.NODE_ENV}`) {
   const client = url
@@ -16,14 +19,29 @@ export function createCache(url: string | undefined, prefix = `erp:${env.NODE_EN
     : null;
   let stale = true;
   let warned = false;
+  let skipReadsUntil = 0;
+  /** One warning per outage, and one line when it ends. Only the host is printed: the URL may hold a password. */
+  const down = (err: Error) => {
+    if (!warned) {
+      console.warn(
+        `Redis is unavailable at ${new URL(url!).host} (${err.message}). Reading from the database and retrying in the background; ` +
+          "check that Redis is running (docker compose up -d, or the Memurai service on Windows)."
+      );
+    }
+    warned = true;
+  };
+  const up = () => {
+    if (warned) console.info("Redis is available again.");
+    warned = false;
+  };
   client?.on("error", (err: Error) => {
     stale = true;
-    if (!warned) console.warn(`Redis is unavailable, reading from the database: ${err.message}`);
-    warned = true;
+    down(err);
   });
   client?.on("ready", () => {
     stale = true;
-    warned = false;
+    skipReadsUntil = 0;
+    up();
   });
   const connected = client?.connect().then(() => {}, () => {});
 
@@ -49,15 +67,18 @@ export function createCache(url: string | undefined, prefix = `erp:${env.NODE_EN
     isUp: () => !!client?.isReady,
 
     async wrap<T>(scope: string, key: string, ttlSeconds: number, load: () => Promise<T>): Promise<T> {
-      if (!client?.isReady) return load();
+      if (!client?.isReady || Date.now() < skipReadsUntil) return load();
       let full: string;
       try {
         await freshen();
         const [epoch, version] = await timed(client.mGet([`${prefix}:epoch`, `${prefix}:version:${scope}`]));
         full = `${prefix}:${epoch}:${scope}:${version ?? 0}:${key}`;
         const hit = await timed(client.get(full));
+        up();
         if (hit !== null) return JSON.parse(hit) as T;
-      } catch {
+      } catch (err) {
+        skipReadsUntil = Date.now() + 5000;
+        down(err as Error);
         return load();
       }
       const value = await load();
@@ -77,7 +98,10 @@ export function createCache(url: string | undefined, prefix = `erp:${env.NODE_EN
     },
 
     async close() {
-      if (client?.isOpen) await client.close().catch(() => client.destroy());
+      if (!client?.isOpen) return;
+      // A graceful close waits for Redis to answer, which would stop the server from shutting down.
+      if (!client.isReady) return client.destroy();
+      await timed(client.close()).catch(() => client.destroy());
     },
   };
 }

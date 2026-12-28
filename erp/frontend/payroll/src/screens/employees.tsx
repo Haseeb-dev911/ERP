@@ -1,6 +1,6 @@
 "use client";
 import { askConfirm } from "@/components/confirm";
-import Link from "next/link";
+import { PageLink } from "@/components/page-link";
 import { useState } from "react";
 import { ImportModal } from "@/components/files";
 import { BulkModal } from "../bulk";
@@ -32,7 +32,7 @@ export function Employees() {
         {<button className="btn" onClick={() => setDialog("import")}>Import employees</button>}
         {<button className="btn" onClick={() => setDialog("components")}>Import components</button>}
         {<button className="btn" onClick={() => setDialog("bulk")}>Bulk Actions</button>}
-        {<Link className="btn btn-primary" href={`${page}/employees/new`}>New employee</Link>}
+        {<PageLink className="btn btn-primary" href={`${page}/employees/new`}>New employee</PageLink>}
       </PageHeader>
       <div className="mb-2 flex flex-wrap gap-2">
         {select("departmentId", "All departments", options(departments.data, (d) => d.id, (d) => d.name))}
@@ -41,7 +41,7 @@ export function Employees() {
       </div>
       <DataTable source={{ ...rows, data }} empty="No employees found." search={(e) => `${e.code} ${fullName(e)} ${e.cnic ?? ""} ${e.mobile ?? ""}`} columns={[
         { head: "ID", cell: (e) => e.code },
-        { head: "Name", cell: (e) => <Link className="link" href={`${page}/employees/${e.id}`}>{fullName(e)}</Link> },
+        { head: "Name", cell: (e) => <PageLink className="link" href={`${page}/employees/${e.id}`}>{fullName(e)}</PageLink> },
         { head: "Department", cell: (e) => e.department.name },
         { head: "Designation", cell: (e) => e.designation.name },
         { head: "Joined", cell: (e) => day(e.joiningDate) },

@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { amount, date, decimal, optional } from "../../../../src/shared/validation";
+import { amount, date, optional } from "../../../../src/shared/validation";
 
 const money = amount.refine((v) => Number(v) > 0, "Must be more than zero.");
 

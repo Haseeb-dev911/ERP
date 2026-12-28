@@ -3,7 +3,7 @@ import { useState } from "react";
 import { Star } from "@/components/field";
 import { ImportModal } from "@/components/files";
 import { DownloadButton } from "@/components/ui";
-import { useCompany, useList, type Component, type Master } from "./lib";
+import { useList, type Component, type Master } from "./lib";
 
 /** Choose components, download the template, upload it. `base` is the payroll's or the employees' path. */
 export function ImportComponentsModal({ base, title, onClose }: { base: string; title: string; onClose: () => void }) {
