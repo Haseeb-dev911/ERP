@@ -19,7 +19,7 @@ export const overviewService = {
         loans: { active: active.length, outstanding: active.reduce((s, l) => s.plus(outstanding(l)), new Decimal(0)).toFixed(2) },
         advancesThisMonth: (await repo.advancesBetween(tx, ctx.companyId, from, to))._sum.amount?.toFixed(2) ?? "0.00",
         recentEmployees: (await repo.recentEmployees(tx, ctx.companyId)).map((e) => ({
-          id: e.id, code: e.code, name: [e.firstName, e.lastName].filter(Boolean).join(" "), department: e.department.name,
+          id: e.id, code: e.code, name: [e.firstName, e.lastName].filter(Boolean).join(" "), department: e.department?.name ?? "—",
         })),
         recentLoans: loans.slice(0, 5).map((l) => ({
           id: l.id, reference: l.reference, employee: [l.employee.firstName, l.employee.lastName].filter(Boolean).join(" "),

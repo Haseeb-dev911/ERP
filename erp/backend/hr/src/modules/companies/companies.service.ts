@@ -1,0 +1,52 @@
+import { z } from "zod";
+import { seedPayrollCompany } from "../../../../payroll/src/setup";
+import { prisma, type Tx } from "../../../../src/database/prisma";
+import { AppError } from "../../../../src/shared/errors";
+import { ALL_PERMISSIONS } from "../../shared/permissions";
+import { DEFAULT_SETTINGS } from "../../shared/settings";
+import { addDays, addMonths, TIME_ZONES, today, utcDate } from "../../shared/time";
+import { seedLists } from "../lists/lists.service";
+
+export const createHrCompanySchema = z.strictObject({
+  name: z.string().trim().min(2, "Enter the company name.").max(100),
+  /** The month the leave year starts in. */
+  leaveStartMonth: z.coerce.number().int().min(1).max(12).default(1),
+  timeZone: z.enum(TIME_ZONES, "Select a time zone.").default("Asia/Karachi"),
+});
+type Input = z.output<typeof createHrCompanySchema>;
+
+const DEFAULT_DAYS = Array.from({ length: 7 }, (_, i) => ({ working: i < 5, start: "09:00", end: "18:00", breakMinutes: 60 }));
+
+async function seedHr(tx: Tx, companyId: string, { leaveStartMonth, timeZone }: Input) {
+  await seedLists(tx, companyId);
+  await tx.hrSettings.create({ data: { companyId, data: { ...DEFAULT_SETTINGS, timeZone } as object } });
+  await tx.hrWorkPolicy.create({ data: { companyId, name: "General (Mon to Fri)", nameKey: "general (mon to fri)", type: "FIXED", days: DEFAULT_DAYS } });
+  // The leave year that contains today.
+  const now = today(timeZone);
+  const month = String(leaveStartMonth).padStart(2, "0");
+  const year = Number(now.slice(0, 4)) - (now.slice(5, 7) < month ? 1 : 0);
+  const start = `${year}-${month}-01`;
+  await tx.hrLeavePeriod.create({ data: { companyId, startDate: utcDate(start), endDate: utcDate(addDays(addMonths(start, 12), -1)), status: "ACTIVE" } });
+  await tx.hrRole.create({ data: { companyId, name: "HR Administrator", nameKey: "hr administrator", permissions: [...ALL_PERMISSIONS] } });
+}
+
+export const companiesService = {
+  list: async (userId: string) =>
+    (await prisma.company.findMany({ where: { ownerId: userId, module: "HR" }, orderBy: { createdAt: "asc" } })).map((c) => ({ id: c.id, name: c.name })),
+
+  async create(userId: string, input: Input) {
+    const nameKey = input.name.toLowerCase().replace(/\s+/g, " ");
+    return prisma.$transaction(
+      async (tx) => {
+        const exists = await tx.company.findFirst({ where: { ownerId: userId, module: "HR", nameKey } });
+        if (exists) throw AppError.conflict("You already have an HR company with this name.", "name");
+        const company = await tx.company.create({ data: { ownerId: userId, module: "HR", name: input.name, nameKey } });
+        // The same masters as a payroll company, so HR's payroll pages work on these employees.
+        await seedPayrollCompany(tx, company.id);
+        await seedHr(tx, company.id, input);
+        return { id: company.id, name: company.name };
+      },
+      { timeout: 60_000 },
+    );
+  },
+};

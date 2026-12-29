@@ -6,6 +6,7 @@ export const list = handle(async (req, res) => send(res, await service.list(req.
 export const get = handle(async (req, res) => send(res, await service.get(req.ctx!, idParam(req))));
 export const create = handle(async (req, res) => send(res, await service.create(req.ctx!, parse(createRunSchema, req.body)), "Payroll created.", 201));
 export const eligible = handle(async (req, res) => send(res, await service.eligible(req.ctx!, idParam(req))));
+export const skipped = handle(async (req, res) => send(res, await service.skipped(req.ctx!, idParam(req))));
 export const addEmployees = handle(async (req, res) =>
   send(res, await service.addEmployees(req.ctx!, idParam(req), parse(addEmployeesSchema, req.body).employeeIds), "Employees added.", 201));
 export const removeEmployee = handle(async (req, res) =>

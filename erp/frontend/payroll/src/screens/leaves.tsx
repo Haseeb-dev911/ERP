@@ -19,7 +19,7 @@ export function Leaves() {
   const [month, setMonth] = useState("");
   const [department, setDepartment] = useState("");
   const departments = useList<Master>("departments");
-  const data = rows.data?.filter((l) => (!month || l.month.startsWith(month)) && (!department || l.employee.department.name === department));
+  const data = rows.data?.filter((l) => (!month || l.month.startsWith(month)) && (!department || l.employee.department?.name === department));
   return (
     <>
       <PageHeader title="Unpaid leaves & late arrivals" hint="Record a month's attendance before creating its payroll.">
@@ -34,7 +34,7 @@ export function Leaves() {
       <DataTable source={{ ...rows, data }} empty="Nothing recorded yet." search={(l) => `${l.employee.code} ${fullName(l.employee)}`} columns={[
         { head: "Month", cell: (l) => monthName(l.month) },
         { head: "Employee", cell: (l) => `${l.employee.code} · ${fullName(l.employee)}` },
-        { head: "Department", cell: (l) => l.employee.department.name },
+        { head: "Department", cell: (l) => l.employee.department?.name ?? "—" },
         { head: "Unpaid days", num: true, cell: (l) => trim(l.unpaidDays) },
         { head: "Lates allowed", num: true, cell: (l) => l.lateAllowed },
         { head: "Lates", num: true, cell: (l) => l.lateActual },

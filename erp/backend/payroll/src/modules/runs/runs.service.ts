@@ -9,6 +9,7 @@ import type { Ctx } from "../../../../src/shared/http";
 import { outstanding } from "../loans/loans.balance";
 import { MINIMUM_WAGE } from "../../pakistan";
 import { calculate, daysEmployed, money, monthsRemaining, taxYearOf } from "./engine";
+import { missingForPayroll } from "./readiness";
 import { runsRepository as repo } from "./runs.repository";
 import { clearCalculation, retotal } from "./stale";
 import type { addLineSchema, createRunSchema, updateLineSchema } from "./runs.validation";
@@ -80,6 +81,7 @@ async function calculateRun(tx: Tx, companyId: string, run: Awaited<ReturnType<t
     const advances = dueAdvances.get(employee.id) ?? [];
 
     // Mid-month joiners and leavers are paid for calendar days; hand-edited lines are left alone.
+    if (!employee.payrollStartDate) throw AppError.conflict(`Employee ${employee.code} has no payroll start date. Complete it, then calculate again.`);
     const { days, total: monthDays } = daysEmployed(run.periodFrom, run.periodTo, employee.payrollStartDate, employee.leavingDate);
     const componentLines = slip.lines.filter((l) => !l.code.startsWith("S"));
     let fullEarnings = zero;
@@ -227,6 +229,15 @@ export const runsService = {
     withTenant(ctx.companyId, async (tx) => {
       const run = await load(tx, ctx.companyId, id);
       return repo.eligible(tx, ctx.companyId, run);
+    }),
+
+  /** Active employees left off because their payroll details are incomplete, with what is missing. */
+  skipped: (ctx: Ctx, id: string) =>
+    withTenant(ctx.companyId, async (tx) => {
+      const run = await load(tx, ctx.companyId, id);
+      return (await repo.notOnRun(tx, ctx.companyId, run))
+        .map((e) => ({ id: e.id, code: e.code, name: [e.firstName, e.lastName].filter(Boolean).join(" "), missing: missingForPayroll(e) }))
+        .filter((e) => e.missing.length);
     }),
 
   addEmployees: (ctx: Ctx, id: string, employeeIds: string[]) =>

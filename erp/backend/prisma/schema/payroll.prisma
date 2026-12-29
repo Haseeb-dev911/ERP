@@ -111,18 +111,18 @@ model Employee {
   firstName           String
   lastName            String?
   fatherName          String?
-  gender              String
-  dateOfBirth         DateTime            @db.Date
+  gender              String?
+  dateOfBirth         DateTime?           @db.Date
   cnic                String?
   mobile              String?
   email               String?
   address             String?
   remarks             String?
-  departmentId        String              @db.Uuid
-  designationId       String              @db.Uuid
-  netSalaryAccountId  String              @db.Uuid
-  joiningDate         DateTime            @db.Date
-  payrollStartDate    DateTime            @db.Date
+  departmentId        String?             @db.Uuid
+  designationId       String?             @db.Uuid
+  netSalaryAccountId  String?             @db.Uuid
+  joiningDate         DateTime?           @db.Date
+  payrollStartDate    DateTime?           @db.Date
   leavingDate         DateTime?           @db.Date
   status              EmployeeStatus      @default(ACTIVE)
   lateAllowed         Int                 @default(0)
@@ -144,14 +144,28 @@ model Employee {
   accountTitle        String?
   accountNumber       String?
   createdAt           DateTime            @default(now()) @db.Timestamptz
-  department          Department          @relation(fields: [companyId, departmentId], references: [companyId, id], onDelete: NoAction, onUpdate: NoAction)
-  designation         Designation         @relation(fields: [companyId, designationId], references: [companyId, id], onDelete: NoAction, onUpdate: NoAction)
-  netSalaryAccount    Account             @relation(fields: [companyId, netSalaryAccountId], references: [companyId, id], onDelete: NoAction, onUpdate: NoAction)
+  department          Department?         @relation(fields: [companyId, departmentId], references: [companyId, id], onDelete: NoAction, onUpdate: NoAction)
+  designation         Designation?        @relation(fields: [companyId, designationId], references: [companyId, id], onDelete: NoAction, onUpdate: NoAction)
+  netSalaryAccount    Account?            @relation(fields: [companyId, netSalaryAccountId], references: [companyId, id], onDelete: NoAction, onUpdate: NoAction)
   components          EmployeeComponent[]
   loans               Loan[]
   advances            Advance[]
   leaves              LeaveEntry[]
   payslips            Payslip[]
+  // HR (hr.prisma). Name-only employees created there have the optional fields above empty.
+  hr                  HrEmployee?
+  hrApprovers         HrApprover[]        @relation("approvedFor")
+  hrApproverOf        HrApprover[]        @relation("approverOf")
+  hrRecords           HrRecord[]
+  hrLeaves            HrLeave[]
+  hrAdjustments       HrLeaveAdjustment[]
+  hrToil              HrToil[]
+  hrOvertime          HrOvertime[]
+  hrAttendance        HrAttendance[]
+  hrExpenses          HrExpense[]
+  hrClaims            HrExpenseClaim[]    @relation("claimant")
+  hrClaimsManaged     HrExpenseClaim[]    @relation("claimManager")
+  hrKudos             HrKudos[]
 
   @@unique([companyId, id])
   @@unique([companyId, code])

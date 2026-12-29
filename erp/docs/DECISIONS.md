@@ -26,3 +26,7 @@
 | 22 | 2026-12-24 | Late deduction is the full rate for every extra late; above 3% of earnings it warns instead of being capped | Owner's stated formula. The Payment of Wages Act limit on fines (s.8) is now the user's to check |
 | 23 | 2026-12-24 | Approval needs employees, a current calculation, no negative net and no uncalculated deduction | Stricter than FastPayroll, which appears to approve an empty payroll |
 | 24 | 2026-12-24 | Any change to a payroll's inputs removes its calculated lines | Totals never mix entered amounts with outdated deductions |
+| 25 | 2026-12-30 | HR Dashboard built on the owner's instruction. It uses payroll's employees and runs payroll on them; there is no second payroll | Owner's specification |
+| 26 | 2026-12-30 | Sign-in lands on a module chooser. An HR company is separate from payroll companies; the payroll API also accepts an HR company from its owner | Owner: each module starts with its own company and no data |
+| 27 | 2026-12-30 | Roles and permission checks return for HR only; invitations come in a later phase. Replaces decision 17 for HR | Owner's choice |
+| 28 | 2026-12-30 | An employee can be added from a name. Seven payroll columns became optional; payroll runs skip incomplete employees and list them | Owner's choice ("name first") |

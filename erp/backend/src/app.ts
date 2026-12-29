@@ -2,6 +2,8 @@ import cookieParser from "cookie-parser";
 import cors from "cors";
 import express from "express";
 import helmet from "helmet";
+import { hrCompaniesRouter } from "../hr/src/modules/companies/companies.routes";
+import { hrRouter } from "../hr/src/routes";
 import { payrollRouter } from "../payroll/src/routes";
 import { apiRequestLogging, env } from "./config/env";
 import { csrfProtection } from "./middleware/csrf";
@@ -37,6 +39,8 @@ export function createApp() {
   app.use("/api/v1/auth", authRouter);
   app.use("/api/v1/companies", companiesRouter);
   app.use("/api/v1/payroll/companies/:companyId", payrollRouter);
+  app.use("/api/v1/hr/companies/:companyId", hrRouter);
+  app.use("/api/v1/hr/companies", hrCompaniesRouter);
   app.use((_req, _res, next) => next(AppError.notFound("Route not found.")));
   app.use(errorHandler);
   return app;

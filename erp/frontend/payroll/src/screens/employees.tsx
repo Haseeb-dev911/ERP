@@ -42,8 +42,8 @@ export function Employees() {
       <DataTable source={{ ...rows, data }} empty="No employees found." search={(e) => `${e.code} ${fullName(e)} ${e.cnic ?? ""} ${e.mobile ?? ""}`} columns={[
         { head: "ID", cell: (e) => e.code },
         { head: "Name", cell: (e) => <PageLink className="link" href={`${page}/employees/${e.id}`}>{fullName(e)}</PageLink> },
-        { head: "Department", cell: (e) => e.department.name },
-        { head: "Designation", cell: (e) => e.designation.name },
+        { head: "Department", cell: (e) => e.department?.name ?? "—" },
+        { head: "Designation", cell: (e) => e.designation?.name ?? "—" },
         { head: "Joined", cell: (e) => day(e.joiningDate) },
         { head: "Status", cell: (e) => <Badge value={e.status} /> },
         { head: "", cell: (e) => (
@@ -59,7 +59,7 @@ export function Employees() {
       {dialog === "bulk" && (
         <BulkModal path={`${api}/employees/components/bulk`} onClose={() => setDialog(null)}
           people={(rows.data ?? []).map((e) => ({
-            id: e.id, code: e.code, name: fullName(e), department: e.department.name, designation: e.designation.name,
+            id: e.id, code: e.code, name: fullName(e), department: e.department?.name ?? "", designation: e.designation?.name ?? "",
             note: e.status === "ACTIVE" ? undefined : e.status.toLowerCase(),
           }))} />
       )}

@@ -7,6 +7,7 @@ runsRouter.post("/", c.create);
 runsRouter.get("/:id", c.get);
 runsRouter.delete("/:id", c.remove);
 runsRouter.get("/:id/eligible", c.eligible);
+runsRouter.get("/:id/skipped", c.skipped);
 runsRouter.post("/:id/employees", c.addEmployees);
 runsRouter.delete("/:id/payslips/:payslipId", c.removeEmployee);
 runsRouter.post("/:id/payslips/:payslipId/lines", c.addLine);

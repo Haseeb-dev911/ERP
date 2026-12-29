@@ -9,6 +9,7 @@ import type { Employee } from "../lib";
 /** Nobody is ticked at first: who is paid this month is the user's choice. */
 export function AddEmployeesDialog({ base, onClose }: { base: string; onClose: () => void }) {
   const q = useGet<Employee[]>(`${base}/eligible`, true, { fresh: true });
+  const skipped = useGet<{ id: string; code: string; name: string; missing: string[] }[]>(`${base}/skipped`, true, { fresh: true });
   const send = useSend();
   const [picked, setPicked] = useState<Set<string>>(new Set());
   const [busy, setBusy] = useState(false);
@@ -50,11 +51,19 @@ export function AddEmployeesDialog({ base, onClose }: { base: string; onClose: (
               {rows.map((e) => (
                 <tr key={e.id}>
                   <td><input type="checkbox" aria-label={`Select ${fullName(e)}`} checked={picked.has(e.id)} onChange={(x) => toggle([e.id], x.target.checked)} /></td>
-                  <td>{fullName(e)}</td><td>{e.code}</td><td>{e.department.name}</td><td>{e.designation.name}</td>
+                  <td>{fullName(e)}</td><td>{e.code}</td><td>{e.department?.name ?? "—"}</td><td>{e.designation?.name ?? "—"}</td>
                 </tr>
               ))}
             </tbody>
           </table>
+        </div>
+      )}
+      {!!skipped.data?.length && (
+        <div className="draft-notice mt-3">
+          <span>{skipped.data.length} active employee(s) are left out until these are entered:</span>
+          <ul className="max-h-32 w-full overflow-auto">
+            {skipped.data.map((e) => <li key={e.id}>{e.name} ({e.code}): {e.missing.join(", ")}</li>)}
+          </ul>
         </div>
       )}
       {failure && <p className="error mt-2" role="alert">{failure}</p>}

@@ -105,6 +105,8 @@ interface FormModalProps {
   method?: string;
   submit?: string;
   extra?: (values: FieldValues) => object;
+  /** For sensitive records, whose half-typed values must not be kept in the browser. */
+  noDraft?: boolean;
   onClose: () => void;
 }
 
@@ -115,7 +117,7 @@ export function FormModal(props: FormModalProps) {
     Object.fromEntries(fields.map((f) => [f.name, f.type === "checkbox" ? Boolean(defaults?.[f.name]) : String(defaults?.[f.name] ?? "")])));
   // Passwords are never written to disk.
   const secret = fields.some((f) => f.type === "password");
-  const draft = useDraft(secret ? null : `${method} ${path}`, initial);
+  const draft = useDraft(secret || props.noDraft ? null : `${method} ${path}`, initial);
   return (
     <Modal title={props.title} onClose={props.onClose}>
       {draft.ready ? <ModalForm {...props} method={method} initial={initial} draft={draft} /> : <div className="skeleton h-40" />}

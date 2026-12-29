@@ -23,3 +23,10 @@ An administrator invites by email (Nodemailer). The invitee sets their own passw
 - Admin type holds every permission in that company. [Proposed]
 - The last admin of a company cannot be removed or demoted. Users cannot grant permissions they do not hold. [Proposed]
 - The backend checks every request; the UI only hides what would fail.
+
+## HR module as built
+- The owner of an HR company holds every permission. A member holds their role's permissions.
+- The catalogue is `backend/hr/src/shared/permissions.ts`; keys are `area.action`, e.g. `leaves.approve`. Job titles grant nothing.
+- Every HR route checks its permission in the backend.
+- Nobody can create, change or remove a role that holds a permission they do not hold. Assigning roles must follow the same rule when invitations are built.
+- Inviting members is not built, so only owners can sign in to a company today. The invitation, user type and IP allowlist points above are still plans.

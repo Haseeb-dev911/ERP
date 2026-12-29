@@ -28,7 +28,7 @@ export function Companies() {
   };
   return (
     <main className="enter mx-auto max-w-3xl p-6 pt-12">
-      <div className="mb-8 flex justify-end gap-2"><ThemeToggle /><button className="btn" disabled={leaving} onClick={signOut}><LogOut size={14} />Sign out</button></div>
+      <div className="mb-8 flex justify-end gap-2"><PageLink className="btn" href="/">All modules</PageLink><ThemeToggle /><button className="btn" disabled={leaving} onClick={signOut}><LogOut size={14} />Sign out</button></div>
       <PageHeader title="Payroll companies" hint="Each company keeps its own employees, rates and payrolls.">
         <button className="btn btn-primary" onClick={() => setAdding(true)}><Plus size={15} />New company</button>
       </PageHeader>

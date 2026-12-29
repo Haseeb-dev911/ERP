@@ -38,7 +38,7 @@ export function VerifyEmailCard() {
     client.clear();
     signedIn(result.user!);
     toast.success("Email verified.");
-    router.push("/payroll");
+    router.push("/");
   }, [client, router, signedIn]);
 
   // The emailed link verifies on its own, once.

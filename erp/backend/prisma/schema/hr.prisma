@@ -1,0 +1,517 @@
+// HR module. Every table carries companyId (row-level security, composite foreign keys).
+// Employees are the shared payroll_employees rows; HR-only facts hang off them here.
+
+enum HrRequestStatus {
+  PENDING
+  APPROVED
+  REJECTED
+  CANCELLED
+}
+
+enum HrClaimStatus {
+  SUBMITTED
+  APPROVED
+  REJECTED
+  PAID
+}
+
+enum HrPeriodStatus {
+  OPEN
+  ACTIVE
+  FINISHED
+}
+
+enum HrLeaveCategory {
+  ANNUAL
+  CASUAL
+  SICK
+  OTHER
+  TOIL
+}
+
+/// One row of a predefined list (team, group, calendar, ...). Departments and job titles are the payroll tables.
+model HrListValue {
+  id        String  @id @default(uuid()) @db.Uuid
+  companyId String  @db.Uuid
+  list      String
+  code      String
+  name      String
+  nameKey   String
+  detail    String?
+  active    Boolean @default(true)
+
+  groupOf    HrEmployee[] @relation("group")
+  teamOf     HrEmployee[] @relation("team")
+  locationOf HrEmployee[] @relation("workLocation")
+  calendarOf HrEmployee[] @relation("calendar")
+  holidays   HrHoliday[]
+
+  @@unique([companyId, id])
+  @@unique([companyId, list, nameKey])
+  @@unique([companyId, list, code])
+  @@map("hr_list_values")
+}
+
+/// HR's side of an employee, one to one with payroll_employees.
+model HrEmployee {
+  companyId            String    @db.Uuid
+  employeeId           String    @db.Uuid
+  preferredName        String?
+  middleName           String?
+  groupId              String?   @db.Uuid
+  teamId               String?   @db.Uuid
+  locationId           String?   @db.Uuid
+  employeeType         String?
+  employmentStatus     String?
+  contractType         String?
+  agency               String?
+  probationEndDate     DateTime? @db.Date
+  noticePeriodDays     Int?
+  isManager            Boolean   @default(false)
+  /// Contacts and personal facts that payroll has no use for.
+  personal             Json      @default("{}")
+  workPolicyId         String?   @db.Uuid
+  annualPolicyId       String?   @db.Uuid
+  casualPolicyId       String?   @db.Uuid
+  sickPolicyId         String?   @db.Uuid
+  calendarId           String?   @db.Uuid
+  publicHolidayAllowed Boolean   @default(true)
+  attendanceMode       String?
+  /// Set when the employee is given a login (next phase).
+  userId               String?   @db.Uuid
+
+  employee     Employee       @relation(fields: [companyId, employeeId], references: [companyId, id], onDelete: Cascade, onUpdate: NoAction)
+  group        HrListValue?   @relation("group", fields: [companyId, groupId], references: [companyId, id], onDelete: NoAction, onUpdate: NoAction)
+  team         HrListValue?   @relation("team", fields: [companyId, teamId], references: [companyId, id], onDelete: NoAction, onUpdate: NoAction)
+  location     HrListValue?   @relation("workLocation", fields: [companyId, locationId], references: [companyId, id], onDelete: NoAction, onUpdate: NoAction)
+  calendar     HrListValue?   @relation("calendar", fields: [companyId, calendarId], references: [companyId, id], onDelete: NoAction, onUpdate: NoAction)
+  workPolicy   HrWorkPolicy?  @relation(fields: [companyId, workPolicyId], references: [companyId, id], onDelete: NoAction, onUpdate: NoAction)
+  annualPolicy HrLeavePolicy? @relation("annual", fields: [companyId, annualPolicyId], references: [companyId, id], onDelete: NoAction, onUpdate: NoAction)
+  casualPolicy HrLeavePolicy? @relation("casual", fields: [companyId, casualPolicyId], references: [companyId, id], onDelete: NoAction, onUpdate: NoAction)
+  sickPolicy   HrLeavePolicy? @relation("sick", fields: [companyId, sickPolicyId], references: [companyId, id], onDelete: NoAction, onUpdate: NoAction)
+
+  @@id([companyId, employeeId])
+  @@map("hr_employees")
+}
+
+model HrApprover {
+  companyId  String   @db.Uuid
+  employeeId String   @db.Uuid
+  approverId String   @db.Uuid
+  /// LEAVE or EXPENSE
+  kind       String
+  employee   Employee @relation("approvedFor", fields: [companyId, employeeId], references: [companyId, id], onDelete: Cascade, onUpdate: NoAction)
+  approver   Employee @relation("approverOf", fields: [companyId, approverId], references: [companyId, id], onDelete: Cascade, onUpdate: NoAction)
+
+  @@id([companyId, employeeId, approverId, kind])
+  @@map("hr_approvers")
+}
+
+/// A row on one of the profile tabs (emergency contact, training, bank account, ...). `data` is validated per kind.
+model HrRecord {
+  id            String   @id @default(uuid()) @db.Uuid
+  companyId     String   @db.Uuid
+  employeeId    String   @db.Uuid
+  kind          String
+  /// Objective -> appraisal, deliverable -> objective.
+  parentId      String?  @db.Uuid
+  data          Json
+  createdByName String
+  createdAt     DateTime @default(now()) @db.Timestamptz
+  updatedAt     DateTime @updatedAt @db.Timestamptz
+
+  employee Employee   @relation(fields: [companyId, employeeId], references: [companyId, id], onDelete: Cascade, onUpdate: NoAction)
+  parent   HrRecord?  @relation("tree", fields: [companyId, employeeId, parentId], references: [companyId, employeeId, id], onDelete: NoAction, onUpdate: NoAction)
+  children HrRecord[] @relation("tree")
+
+  @@unique([companyId, employeeId, id])
+  @@index([companyId, employeeId, kind])
+  @@map("hr_employee_records")
+}
+
+/// Attachments, kept in the database like payroll's images. `ownerType` + `ownerId` say what they belong to.
+model HrFile {
+  id        String   @id @default(uuid()) @db.Uuid
+  companyId String   @db.Uuid
+  ownerType String
+  ownerId   String   @db.Uuid
+  name      String
+  mime      String
+  size      Int
+  data      Bytes
+  createdAt DateTime @default(now()) @db.Timestamptz
+
+  @@index([companyId, ownerType, ownerId])
+  @@map("hr_files")
+}
+
+model HrWorkPolicy {
+  id              String       @id @default(uuid()) @db.Uuid
+  companyId       String       @db.Uuid
+  name            String
+  nameKey         String
+  /// FIXED or FLEXIBLE
+  type            String
+  lateMarkMinutes Int          @default(0)
+  /// Seven entries, Monday first: { working, start, end, breakMinutes }.
+  days            Json
+  active          Boolean      @default(true)
+  employees       HrEmployee[]
+
+  @@unique([companyId, id])
+  @@unique([companyId, nameKey])
+  @@map("hr_work_policies")
+}
+
+model HrLeavePolicy {
+  id                   String          @id @default(uuid()) @db.Uuid
+  companyId            String          @db.Uuid
+  category             HrLeaveCategory
+  name                 String
+  nameKey              String
+  policyCode           String
+  active               Boolean         @default(true)
+  description          String?
+  /// WORKING or CALENDAR days
+  countBasis           String
+  allowance            Decimal         @db.Decimal(7, 2)
+  overBooking          Boolean         @default(false)
+  hrOnly               Boolean         @default(false)
+  allowDuringProbation Boolean         @default(true)
+  /// Proration, progression, carry forward and limits as entered. Stored, not yet applied.
+  rules                Json            @default("{}")
+
+  annualFor HrEmployee[] @relation("annual")
+  casualFor HrEmployee[] @relation("casual")
+  sickFor   HrEmployee[] @relation("sick")
+  leaves    HrLeave[]
+
+  @@unique([companyId, id])
+  @@unique([companyId, nameKey])
+  @@unique([companyId, policyCode])
+  @@map("hr_leave_policies")
+}
+
+model HrHoliday {
+  id         String      @id @default(uuid()) @db.Uuid
+  companyId  String      @db.Uuid
+  calendarId String      @db.Uuid
+  name       String
+  fromDate   DateTime    @db.Date
+  toDate     DateTime    @db.Date
+  calendar   HrListValue @relation(fields: [companyId, calendarId], references: [companyId, id], onDelete: NoAction, onUpdate: NoAction)
+
+  @@index([companyId, fromDate])
+  @@map("hr_holidays")
+}
+
+model HrLeavePeriod {
+  id          String                 @id @default(uuid()) @db.Uuid
+  companyId   String                 @db.Uuid
+  startDate   DateTime               @db.Date
+  endDate     DateTime               @db.Date
+  status      HrPeriodStatus         @default(OPEN)
+  leaves      HrLeave[]
+  adjustments HrLeaveAdjustment[]
+
+  @@unique([companyId, id])
+  @@unique([companyId, startDate])
+  @@map("hr_leave_periods")
+}
+
+model HrLeave {
+  id            String          @id @default(uuid()) @db.Uuid
+  companyId     String          @db.Uuid
+  employeeId    String          @db.Uuid
+  periodId      String          @db.Uuid
+  category      HrLeaveCategory
+  policyId      String?         @db.Uuid
+  subType       String?
+  fromDate      DateTime        @db.Date
+  toDate        DateTime        @db.Date
+  /// FULL, FIRST (first half off) or SECOND
+  fromHalf      String          @default("FULL")
+  toHalf        String          @default("FULL")
+  units         Decimal         @db.Decimal(6, 2)
+  status        HrRequestStatus @default(PENDING)
+  notes         String?
+  toilId        String?         @db.Uuid
+  decidedByName String?
+  decidedAt     DateTime?       @db.Timestamptz
+  createdByName String
+  createdAt     DateTime        @default(now()) @db.Timestamptz
+
+  employee Employee       @relation(fields: [companyId, employeeId], references: [companyId, id], onDelete: Cascade, onUpdate: NoAction)
+  period   HrLeavePeriod  @relation(fields: [companyId, periodId], references: [companyId, id], onDelete: NoAction, onUpdate: NoAction)
+  policy   HrLeavePolicy? @relation(fields: [companyId, policyId], references: [companyId, id], onDelete: NoAction, onUpdate: NoAction)
+  toil     HrToil?        @relation(fields: [companyId, toilId], references: [companyId, id], onDelete: NoAction, onUpdate: NoAction)
+
+  @@index([companyId, employeeId, fromDate])
+  @@index([companyId, status])
+  @@index([companyId, fromDate, toDate])
+  @@map("hr_leaves")
+}
+
+model HrLeaveAdjustment {
+  id            String          @id @default(uuid()) @db.Uuid
+  companyId     String          @db.Uuid
+  employeeId    String          @db.Uuid
+  periodId      String          @db.Uuid
+  category      HrLeaveCategory
+  /// Signed: negative takes days away.
+  allowance     Decimal         @db.Decimal(6, 2)
+  date          DateTime        @db.Date
+  reason        String?
+  createdByName String
+  createdAt     DateTime        @default(now()) @db.Timestamptz
+  employee      Employee        @relation(fields: [companyId, employeeId], references: [companyId, id], onDelete: Cascade, onUpdate: NoAction)
+  period        HrLeavePeriod   @relation(fields: [companyId, periodId], references: [companyId, id], onDelete: NoAction, onUpdate: NoAction)
+
+  @@index([companyId, employeeId, periodId])
+  @@map("hr_leave_adjustments")
+}
+
+model HrToil {
+  id            String          @id @default(uuid()) @db.Uuid
+  companyId     String          @db.Uuid
+  employeeId    String          @db.Uuid
+  fromDate      DateTime        @db.Date
+  toDate        DateTime        @db.Date
+  /// Days of leave earned.
+  allowance     Decimal         @db.Decimal(6, 2)
+  detail        String?
+  status        HrRequestStatus @default(PENDING)
+  expiresOn     DateTime?       @db.Date
+  decidedByName String?
+  decidedAt     DateTime?       @db.Timestamptz
+  createdAt     DateTime        @default(now()) @db.Timestamptz
+  employee      Employee        @relation(fields: [companyId, employeeId], references: [companyId, id], onDelete: Cascade, onUpdate: NoAction)
+  leaves        HrLeave[]
+
+  @@unique([companyId, id])
+  @@index([companyId, employeeId])
+  @@index([companyId, status])
+  @@map("hr_toil")
+}
+
+model HrOvertime {
+  id               String          @id @default(uuid()) @db.Uuid
+  companyId        String          @db.Uuid
+  employeeId       String          @db.Uuid
+  fromDate         DateTime        @db.Date
+  toDate           DateTime        @db.Date
+  requestedMinutes Int
+  approvedMinutes  Int?
+  detail           String?
+  status           HrRequestStatus @default(PENDING)
+  decidedByName    String?
+  decidedAt        DateTime?       @db.Timestamptz
+  createdAt        DateTime        @default(now()) @db.Timestamptz
+  employee         Employee        @relation(fields: [companyId, employeeId], references: [companyId, id], onDelete: Cascade, onUpdate: NoAction)
+
+  @@index([companyId, employeeId])
+  @@index([companyId, status])
+  @@map("hr_overtime")
+}
+
+model HrAttendance {
+  id          String    @id @default(uuid()) @db.Uuid
+  companyId   String    @db.Uuid
+  employeeId  String    @db.Uuid
+  /// The working day in the company's time zone that the shift began on.
+  date        DateTime  @db.Date
+  inAt        DateTime  @db.Timestamptz
+  inBy        String
+  inSource    String
+  outAt       DateTime? @db.Timestamptz
+  outBy       String?
+  outSource   String?
+  note        String?
+  lateMinutes Int       @default(0)
+  employee    Employee  @relation(fields: [companyId, employeeId], references: [companyId, id], onDelete: Cascade, onUpdate: NoAction)
+
+  @@index([companyId, date])
+  @@index([companyId, employeeId, inAt])
+  @@map("hr_attendance")
+}
+
+model HrLocation {
+  id          String  @id @default(uuid()) @db.Uuid
+  companyId   String  @db.Uuid
+  name        String
+  nameKey     String
+  description String?
+  /// Metres
+  radius      Int
+  latitude    Decimal @db.Decimal(9, 6)
+  longitude   Decimal @db.Decimal(9, 6)
+
+  @@unique([companyId, nameKey])
+  @@map("hr_locations")
+}
+
+model HrExpenseType {
+  id          String         @id @default(uuid()) @db.Uuid
+  companyId   String         @db.Uuid
+  name        String
+  nameKey     String
+  description String?
+  active      Boolean        @default(true)
+  tags        HrExpenseTag[]
+  expenses    HrExpense[]
+
+  @@unique([companyId, id])
+  @@unique([companyId, nameKey])
+  @@map("hr_expense_types")
+}
+
+model HrExpenseTag {
+  id        String        @id @default(uuid()) @db.Uuid
+  companyId String        @db.Uuid
+  typeId    String        @db.Uuid
+  name      String
+  nameKey   String
+  detail    String?
+  type      HrExpenseType @relation(fields: [companyId, typeId], references: [companyId, id], onDelete: Cascade, onUpdate: NoAction)
+  expenses  HrExpense[]
+
+  @@unique([companyId, typeId, id])
+  @@unique([companyId, typeId, nameKey])
+  @@map("hr_expense_tags")
+}
+
+model HrExpense {
+  id         String          @id @default(uuid()) @db.Uuid
+  companyId  String          @db.Uuid
+  employeeId String          @db.Uuid
+  typeId     String          @db.Uuid
+  tagId      String?         @db.Uuid
+  date       DateTime        @db.Date
+  amount     Decimal         @db.Decimal(14, 2)
+  tax        Decimal         @default(0) @db.Decimal(14, 2)
+  notes      String?
+  claimId    String?         @db.Uuid
+  createdAt  DateTime        @default(now()) @db.Timestamptz
+  employee   Employee        @relation(fields: [companyId, employeeId], references: [companyId, id], onDelete: Cascade, onUpdate: NoAction)
+  type       HrExpenseType   @relation(fields: [companyId, typeId], references: [companyId, id], onDelete: NoAction, onUpdate: NoAction)
+  /// The tag must be one of the chosen type's.
+  tag        HrExpenseTag?   @relation(fields: [companyId, typeId, tagId], references: [companyId, typeId, id], onDelete: NoAction, onUpdate: NoAction)
+  claim      HrExpenseClaim? @relation(fields: [companyId, claimId], references: [companyId, id], onDelete: NoAction, onUpdate: NoAction)
+
+  @@index([companyId, employeeId])
+  @@index([companyId, claimId])
+  @@map("hr_expenses")
+}
+
+model HrExpenseClaim {
+  id            String        @id @default(uuid()) @db.Uuid
+  companyId     String        @db.Uuid
+  employeeId    String        @db.Uuid
+  managerId     String        @db.Uuid
+  claimDate     DateTime      @db.Date
+  remarks       String?
+  status        HrClaimStatus @default(SUBMITTED)
+  decidedByName String?
+  decidedAt     DateTime?     @db.Timestamptz
+  createdAt     DateTime      @default(now()) @db.Timestamptz
+  employee      Employee      @relation("claimant", fields: [companyId, employeeId], references: [companyId, id], onDelete: Cascade, onUpdate: NoAction)
+  manager       Employee      @relation("claimManager", fields: [companyId, managerId], references: [companyId, id], onDelete: NoAction, onUpdate: NoAction)
+  expenses      HrExpense[]
+
+  @@unique([companyId, id])
+  @@index([companyId, status])
+  @@map("hr_expense_claims")
+}
+
+model HrKudos {
+  id            String   @id @default(uuid()) @db.Uuid
+  companyId     String   @db.Uuid
+  employeeId    String   @db.Uuid
+  type          String
+  badge         String?
+  detail        String?
+  givenByName   String
+  createdAt     DateTime @default(now()) @db.Timestamptz
+  employee      Employee @relation(fields: [companyId, employeeId], references: [companyId, id], onDelete: Cascade, onUpdate: NoAction)
+
+  @@index([companyId, createdAt])
+  @@map("hr_kudos")
+}
+
+model HrDocument {
+  id              String           @id @default(uuid()) @db.Uuid
+  companyId       String           @db.Uuid
+  title           String
+  type            String
+  issuer          String?
+  issuedOn        DateTime?        @db.Date
+  expiresOn       DateTime?        @db.Date
+  description     String?
+  mandatory       Boolean          @default(false)
+  reminderDate    DateTime?        @db.Date
+  reminderMessage String?
+  createdAt       DateTime         @default(now()) @db.Timestamptz
+  reads           HrDocumentRead[]
+
+  @@unique([companyId, id])
+  @@map("hr_documents")
+}
+
+model HrDocumentRead {
+  companyId  String     @db.Uuid
+  documentId String     @db.Uuid
+  userId     String     @db.Uuid
+  userName   String
+  readAt     DateTime   @default(now()) @db.Timestamptz
+  document   HrDocument @relation(fields: [companyId, documentId], references: [companyId, id], onDelete: Cascade, onUpdate: NoAction)
+
+  @@id([companyId, documentId, userId])
+  @@map("hr_document_reads")
+}
+
+/// One row per company: time zone, leave types in use, attendance rules, notification texts, report and listing layouts.
+model HrSettings {
+  companyId String @id @db.Uuid
+  data      Json   @default("{}")
+
+  @@map("hr_settings")
+}
+
+model HrDashboardLayout {
+  id        String   @id @default(uuid()) @db.Uuid
+  companyId String   @db.Uuid
+  userId    String   @db.Uuid
+  name      String
+  widgets   String[]
+  isDefault Boolean  @default(false)
+
+  @@unique([companyId, userId, name])
+  @@map("hr_dashboard_layouts")
+}
+
+model HrRole {
+  id          String     @id @default(uuid()) @db.Uuid
+  companyId   String     @db.Uuid
+  name        String
+  nameKey     String
+  permissions String[]
+  members     HrMember[]
+
+  @@unique([companyId, id])
+  @@unique([companyId, nameKey])
+  @@map("hr_roles")
+}
+
+/// A user other than the owner who may open this HR company. Filled by invitations (next phase).
+model HrMember {
+  id        String   @id @default(uuid()) @db.Uuid
+  companyId String   @db.Uuid
+  userId    String   @db.Uuid
+  roleId    String   @db.Uuid
+  createdAt DateTime @default(now()) @db.Timestamptz
+  role      HrRole   @relation(fields: [companyId, roleId], references: [companyId, id], onDelete: NoAction, onUpdate: NoAction)
+
+  @@unique([companyId, userId])
+  @@index([userId])
+  @@map("hr_members")
+}

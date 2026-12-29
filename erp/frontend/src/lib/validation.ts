@@ -2,7 +2,7 @@
  * Quick checks that mirror the server's rules, so problems show before a round trip.
  * The server validates everything again and stays the authority.
  */
-export type FieldType = "text" | "email" | "password" | "date" | "month" | "select" | "checkbox" | "textarea" | "decimal" | "money" | "integer";
+export type FieldType = "text" | "email" | "password" | "date" | "time" | "month" | "select" | "checkbox" | "textarea" | "decimal" | "money" | "integer";
 
 type Values = Record<string, unknown>;
 

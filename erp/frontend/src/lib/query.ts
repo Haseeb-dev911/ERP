@@ -7,7 +7,7 @@ import { api, apiFile, ApiError } from "./api";
 
 // Lookup data that changes only when someone edits it.
 const STABLE = new Set(["departments", "designations", "accounts", "components", "rates", "business", "print-templates", "signatures"]);
-const COMPANY = /^\/payroll\/companies\/([^/?]+)\/([^/?]+)/;
+const COMPANY = /^\/(payroll|hr)\/companies\/([^/?]+)\/([^/?]+)/;
 
 /**
  * ["api", user, "payroll", "companies", company, resource, …]. The user and company are part of
@@ -19,7 +19,7 @@ function queryKey(userId: string | undefined, path: string) {
 }
 
 const staleTime = (path: string) => {
-  const resource = COMPANY.exec(path)?.[2];
+  const resource = COMPANY.exec(path)?.[3];
   return resource && STABLE.has(resource) ? { staleTime: 5 * 60_000 } : {};
 };
 
@@ -82,10 +82,12 @@ export async function invalidateAfter(client: QueryClient, path: string) {
   const match = COMPANY.exec(path);
   if (!match) {
     if (path === "/companies") await client.invalidateQueries({ predicate: (q) => q.queryKey[2] === "companies" });
+    if (path === "/hr/companies") await client.invalidateQueries({ predicate: (q) => q.queryKey[2] === "hr" && q.queryKey[3] === "companies" });
     return;
   }
-  const [, companyId, resource] = match;
-  const affected = AFFECTS[resource!] && [...AFFECTS[resource!]!, "logs"];
+  const [, module, companyId, resource] = match;
+  // HR writes reach many screens (both modules share the employees), so they refresh the whole company.
+  const affected = module === "payroll" && AFFECTS[resource!] ? [...AFFECTS[resource!]!, "logs"] : undefined;
   const predicate = (q: Query) => q.queryKey[4] === companyId && (!affected || affected.includes(String(q.queryKey[5])));
   client.removeQueries({ type: "inactive", predicate });
   await client.invalidateQueries({ predicate });

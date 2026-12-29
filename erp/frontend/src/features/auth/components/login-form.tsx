@@ -13,7 +13,11 @@ import { AuthShell } from "./auth-shell";
 import { FormError, SubmitButton, TextField } from "./auth-ui-primitives";
 
 /** Only same-site paths, so a crafted link cannot send the user elsewhere. */
-const safeNext = (next: string | null) => (next?.startsWith("/") && !next.startsWith("//") && !next.startsWith("/\\") ? next : "/payroll");
+function safeNext(next: string | null) {
+  // Resolved the way the browser would, so tabs, newlines and backslashes cannot disguise another site.
+  const url = new URL(next?.startsWith("/") ? next : "/", window.location.origin);
+  return url.origin === window.location.origin && !url.pathname.startsWith("//") ? url.pathname + url.search + url.hash : "/";
+}
 
 export function LoginForm() {
   const router = useRouter();

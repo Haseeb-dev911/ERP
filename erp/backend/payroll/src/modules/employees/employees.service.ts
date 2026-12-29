@@ -1,3 +1,4 @@
+import { releaseFromHr } from "../../../../hr/src/modules/employees/employees.history";
 import { withTenant, type Tx } from "../../../../src/database/prisma";
 import { audit } from "../../../../src/shared/audit";
 import { AppError } from "../../../../src/shared/errors";
@@ -63,6 +64,8 @@ export const employeesService = {
     }),
   remove: (ctx: Ctx, id: string) =>
     withTenant(ctx.companyId, async (tx) => {
+      // An HR company shares these rows, and deleting one would take its HR records with it.
+      await releaseFromHr(tx, ctx.companyId, id);
       const row = await repo.remove(tx, ctx.companyId, id);
       await audit(tx, ctx, "Deleted", `employee ${row.code}`, "Deleted employee");
     }),

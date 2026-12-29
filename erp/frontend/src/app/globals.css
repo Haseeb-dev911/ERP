@@ -1,5 +1,6 @@
 @import "tailwindcss";
 @source "../../payroll/src";
+@source "../../hr/src";
 
 @custom-variant dark (&:where([data-theme="dark"], [data-theme="dark"] *));
 

@@ -27,6 +27,9 @@
       ],
       "@payroll/*": [
         "./payroll/src/*"
+      ],
+      "@hr/*": [
+        "./hr/src/*"
       ]
     },
     "allowJs": true
@@ -35,6 +38,7 @@
     "next-env.d.ts",
     "src",
     "payroll/src",
+    "hr/src",
     ".next/types/**/*.ts",
     ".next/dev/types/**/*.ts"
   ],

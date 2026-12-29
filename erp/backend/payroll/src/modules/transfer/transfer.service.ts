@@ -235,7 +235,7 @@ export const transferService = {
   leaveTemplate: (ctx: Ctx, filter: Filter) =>
     withTenant(ctx.companyId, async (tx) =>
       workbook("Attendance", ["Employee Code", "Employee Name", "Designation", "Department", "Unpaid Leave Days", "Late Arrivals"],
-        (await activeEmployees(tx, ctx.companyId, filter)).map((e) => [e.code, fullName(e), e.designation.name, e.department.name, "", ""]))),
+        (await activeEmployees(tx, ctx.companyId, filter)).map((e) => [e.code, fullName(e), e.designation?.name ?? "", e.department?.name ?? "", "", ""]))),
 
   importLeaves: (ctx: Ctx, upload: Upload, month: Date, recordDate: Date) =>
     withTenant(ctx.companyId, async (tx) => {
@@ -278,7 +278,7 @@ export const transferService = {
         e.components.filter((c) => c.component.kind === "EARNING").reduce((s, c) => s.plus(money(new Decimal(c.unit.toString()).times(c.rate.toString()))), new Decimal(0)).toFixed(2);
       return workbook("Employees",
         ["Code", "External Code", "Name", "CNIC", "Mobile", "Email", "Department", "Designation", "Joining Date", "Status", "Monthly Earnings", "Bank", "Account Number"],
-        rows.map((e) => [e.code, e.externalCode, fullName(e), e.cnic, e.mobile, e.email, e.department.name, e.designation.name, day(e.joiningDate), e.status, earnings(e), e.bankName, e.accountNumber]),
+        rows.map((e) => [e.code, e.externalCode, fullName(e), e.cnic, e.mobile, e.email, e.department?.name ?? "", e.designation?.name ?? "", day(e.joiningDate), e.status, earnings(e), e.bankName, e.accountNumber]),
         [10]);
     }),
 
