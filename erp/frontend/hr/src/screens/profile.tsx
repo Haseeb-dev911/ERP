@@ -194,7 +194,7 @@ export function EmployeeProfile() {
           <button key={key} className={`btn ${tab === key ? "btn-primary" : ""}`} aria-pressed={tab === key} onClick={() => setTab(key)}>{label}</button>
         ))}
         {more.length > 0 && (
-          <select className="input !w-52" aria-label="More tabs" value={more.some(([key]) => key === tab) ? tab : ""} onChange={(e) => e.target.value && setTab(e.target.value)}
+          <select className="input w-52!" aria-label="More tabs" value={more.some(([key]) => key === tab) ? tab : ""} onChange={(e) => e.target.value && setTab(e.target.value)}
             style={more.some(([key]) => key === tab) ? { borderColor: "var(--accent)" } : undefined}>
             <option value="">More…</option>
             {more.map(([key, label]) => <option key={key} value={key}>{label}</option>)}
