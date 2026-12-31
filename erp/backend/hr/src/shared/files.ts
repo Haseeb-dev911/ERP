@@ -1,6 +1,8 @@
 import { z } from "zod";
 import type { Tx } from "../../../src/database/prisma";
+import { audit } from "../../../src/shared/audit";
 import { AppError } from "../../../src/shared/errors";
+import type { Ctx } from "../../../src/shared/http";
 
 export const MAX_FILE_BYTES = 2 * 1024 * 1024;
 export const MAX_FILES = 5;
@@ -40,6 +42,21 @@ export function decodeFile({ name, data }: z.output<typeof uploadFileSchema>) {
   if (bytes.length > MAX_FILE_BYTES) throw bad("The file must be at most 2 MB.");
   if (!type[1](bytes)) throw bad("The file's contents do not match its extension.");
   return { name: safe, mime: type[0], size: bytes.length, data: new Uint8Array(bytes) };
+}
+
+/**
+ * Attaches a decoded file, within the limits. The caller has checked that the user may, and holds the
+ * company lock so two uploads cannot both take the last of the space.
+ */
+export async function storeFile(tx: Tx, ctx: Ctx, ownerType: string, ownerId: string, file: ReturnType<typeof decodeFile>) {
+  const { companyId } = ctx;
+  if ((await tx.hrFile.count({ where: { companyId, ownerType, ownerId } })) >= MAX_FILES) throw AppError.conflict(`At most ${MAX_FILES} files.`);
+  const used = (await tx.hrFile.aggregate({ where: { companyId }, _sum: { size: true } }))._sum.size ?? 0;
+  if (used + file.size > MAX_COMPANY_BYTES) throw AppError.conflict("This company has used its file storage. Delete files that are no longer needed.");
+  const row = await tx.hrFile.create({ data: { ...file, companyId, ownerType, ownerId } });
+  // File names can themselves be private ("sick note ..."), so the log does not repeat them.
+  await audit(tx, ctx, "Created", `${ownerType} file`, `Attached a file to a ${ownerType}`);
+  return { id: row.id, name: row.name, size: row.size };
 }
 
 /** Attachments go with their owner. */

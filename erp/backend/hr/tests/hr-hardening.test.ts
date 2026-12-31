@@ -3,7 +3,7 @@ import { deflateRawSync } from "node:zlib";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { outbox, prisma } from "../../payroll/tests/helpers";
 import { MAX_COMPANY_BYTES } from "../src/shared/files";
-import { addEmployee, assignPolicies, cleanUp, employment, hrClient, leavePolicy, newUser, periodMonday, setup, signUpHr, start, type Hr, type Setup } from "./helpers";
+import { addEmployee, assignPolicies, cleanUp, employment, giveAccess, hrClient, leavePolicy, newUser, periodMonday, setup, signUpHr, start, type Hr, type Setup } from "./helpers";
 
 // One test for each finding of the security review.
 let a: Hr;
@@ -41,23 +41,26 @@ const book = async (week: number, over: object = {}) => {
 
 describe("notification emails", () => {
   it("carry no links and name the company", async () => {
-    await a.put(`/employees/${approver}/personal`, { firstName: "Bilal", lastName: "Khan", email: "approver@example.com" }).expect(200);
     await a.put(`/employees/${employee}/employment`, employment(s, { leaveApproverIds: [approver] })).expect(200);
+    // Email goes only to someone who has accepted access.
+    const { email } = await giveAccess(a, approver, "MANAGER");
     const note = { enabled: true, subject: "Sign in at http://evil.example/login", text: "Reset at www.evil.example or evil.example/now, {employee_name}." };
     await a.patch("/settings", { notifications: { leaveRequest: note, leaveDecision: note, claimRequest: note, claimDecision: note } }).expect(200);
     await book(1);
-    const mail = outbox.filter((m) => m.to === "approver@example.com").at(-1)!;
+    const mail = outbox.filter((m) => m.to === email).at(-1)!;
     expect(`${mail.subject} ${mail.text}`).not.toContain("evil");
     expect(mail.text).toContain("[link removed]");
     expect(mail.text).toContain("Sent automatically by the ERP for Arzen HR.");
   });
 
   it("stop at the account's daily limit", async () => {
-    const { DAILY_EMAIL_LIMIT, takeAllowance } = await import("../src/shared/notify");
-    const account = randomUUID();
-    for (let i = 0; i < DAILY_EMAIL_LIMIT; i++) expect(takeAllowance(account, "2026-01-01")).toBe(true);
-    expect(takeAllowance(account, "2026-01-01")).toBe(false);
-    expect(takeAllowance(account, "2026-01-02")).toBe(true);
+    const { accountKey, takeAllowance } = await import("../src/shared/quota");
+    // A small limit: the counting is what matters, and it is kept in the database.
+    const account = accountKey(randomUUID());
+    for (let i = 0; i < 3; i++) expect(await takeAllowance(account, 3, undefined, "2026-01-01")).toBe(true);
+    expect(await takeAllowance(account, 3, undefined, "2026-01-01")).toBe(false);
+    expect(await takeAllowance(account, 3, undefined, "2026-01-02")).toBe(true);
+    await prisma.rateCounter.deleteMany({ where: { key: account } });
   });
 });
 

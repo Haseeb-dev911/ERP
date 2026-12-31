@@ -7,14 +7,15 @@ import { ALL_PERMISSIONS, type Permission } from "./permissions";
 declare module "express-serve-static-core" {
   interface Request {
     permissions?: ReadonlySet<string>;
-    /** The company's owner, who alone can use payroll until invitations exist. */
+    /** The company's owner, who alone can use payroll and give HR access. */
     isOwner?: boolean;
   }
 }
 
 /**
- * Resolves the HR company from the URL. Its owner holds every permission; a member holds their
- * role's. Everyone else, and any company of another module, gets 404.
+ * Resolves a request on the HR side. The company's owner holds every HR permission; a member with
+ * the HR dashboard holds their HR role's. Members with only other dashboards get 403; everyone else,
+ * and any company of another module, gets 404.
  */
 export async function hrContext(req: Request, _res: Response, next: NextFunction) {
   try {
@@ -23,8 +24,13 @@ export async function hrContext(req: Request, _res: Response, next: NextFunction
     const company = await prisma.company.findFirst({ where: { id: companyId, module: "HR" }, select: { ownerId: true } });
     let permissions: readonly string[] | undefined = company?.ownerId === userId ? ALL_PERMISSIONS : undefined;
     if (company && !permissions) {
-      permissions = await withTenant(companyId, async (tx) =>
-        (await tx.hrMember.findUnique({ where: { companyId_userId: { companyId, userId } }, include: { role: true } }))?.role.permissions);
+      const { members, link } = await withTenant(companyId, async (tx) => ({
+        members: await tx.hrMember.findMany({ where: { companyId, userId }, include: { role: true } }),
+        link: await tx.hrEmployee.findFirst({ where: { companyId, userId }, select: { employee: { select: { status: true } } } }),
+      }));
+      permissions = members.find((m) => m.dashboard === "HR")?.role.permissions;
+      if (!permissions && members.length) throw AppError.forbidden("Your access to this company does not include the HR side.");
+      if (permissions && link && link.employee.status !== "ACTIVE") throw AppError.forbidden("Your employee record is not active.");
     }
     if (!permissions) throw AppError.notFound("Company not found.");
     req.permissions = new Set(permissions);

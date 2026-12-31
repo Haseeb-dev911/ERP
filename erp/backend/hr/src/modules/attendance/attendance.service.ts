@@ -9,7 +9,7 @@ import { optional } from "../../../../src/shared/validation";
 import { fullName, lockEmployee } from "../../shared/employee";
 import { getSettings, type Settings } from "../../shared/settings";
 import { duration, iso, localParts, today, utcDate, weekday, zonedToUtc } from "../../shared/time";
-import { lateBy, MAX_SHIFT_MS, workedMinutes } from "./attendance.calc";
+import { breakOn, dayFigures, distanceMetres, lateBy, MAX_SHIFT_MS, workedMinutes, type Point } from "./attendance.calc";
 
 const day = z.iso.date("Use a valid date.");
 const time = z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/, "Use a time such as 09:00.");
@@ -25,6 +25,9 @@ export const recordSchema = z.strictObject({
 });
 export const attendanceImportSchema = uploadSchema.extend({ validateOnly: z.boolean().default(false) });
 export const rangeQuery = z.object({ from: day.optional(), to: day.optional(), employeeId: z.uuid().optional() });
+/** Where the person clocking themselves says they are. */
+export const positionSchema = z.strictObject({ latitude: z.number().min(-90).max(90).optional(), longitude: z.number().min(-180).max(180).optional() })
+  .refine((v) => (v.latitude === undefined) === (v.longitude === undefined), "Send both latitude and longitude, or neither.");
 
 type Employee = Awaited<ReturnType<typeof lockEmployee>>;
 const NOW_SLACK = 5 * 60_000;
@@ -116,7 +119,32 @@ const view = <T extends HrAttendance>(row: T, timeZone: string) => {
   };
 };
 
-const person = { select: { code: true, firstName: true, lastName: true, departmentId: true, department: { select: { name: true } }, hr: { select: { teamId: true, team: { select: { name: true } } } } } } as const;
+/** An employee's own mode where modes are per employee, otherwise the company's. */
+const modeOf = (settings: Settings, employee: Employee) => (settings.attendance.scope === "EMPLOYEE" && employee.hr?.attendanceMode) || settings.attendance.mode;
+
+/** The locations an employee clocks at: those listing them, and those listing nobody. */
+const locationsFor = (tx: Tx, companyId: string, employeeId: string) =>
+  tx.hrLocation.findMany({ where: { companyId, OR: [{ employeeIds: { isEmpty: true } }, { employeeIds: { has: employeeId } }] }, orderBy: { name: "asc" } });
+
+/** Onsite checks the location going in and out; Flexible Check-out only going in; Flexible never. */
+const checksLocation = (mode: string, direction: "in" | "out") => mode === "Onsite" || (mode === "Flexible Check-out" && direction === "in");
+
+/** The location the position is inside, or why the punch is refused. The position is the device's word. */
+async function locate(tx: Tx, companyId: string, employeeId: string, position: Partial<Point>) {
+  if (position.latitude === undefined) throw AppError.badRequest("Allow your device to share its location, then try again.");
+  const locations = await locationsFor(tx, companyId, employeeId);
+  if (!locations.length) throw AppError.conflict("No attendance location is set up for you. Ask HR.");
+  const measured = locations.map((l) => ({
+    ...l, away: distanceMetres(position as Point, { latitude: Number(l.latitude), longitude: Number(l.longitude) }),
+  })).sort((a, b) => a.away - a.radius - (b.away - b.radius));
+  const nearest = measured[0]!;
+  if (nearest.away > nearest.radius) {
+    throw AppError.conflict(`You are ${Math.round(nearest.away)} m from ${nearest.name}, outside its ${nearest.radius} m radius.`);
+  }
+  return nearest.name;
+}
+
+const person = { select: { code: true, firstName: true, lastName: true, departmentId: true, department: { select: { name: true } }, hr: { select: { teamId: true, workPolicyId: true, team: { select: { name: true } } } } } } as const;
 const who = (e: { code: string; firstName: string; lastName: string | null; departmentId: string | null; department: { name: string } | null; hr: { teamId: string | null; team: { name: string } | null } | null }) =>
   ({ code: e.code, employee: fullName(e), department: e.department?.name ?? "", departmentId: e.departmentId, team: e.hr?.team?.name ?? "", teamId: e.hr?.teamId ?? null });
 
@@ -126,13 +154,14 @@ export const attendanceService = {
   who,
 
   /** Who can be clocked in (not in now) and who can be clocked out (open shifts). */
-  board: (ctx: Ctx) =>
+  board: (ctx: Ctx, employeeIds?: string[]) =>
     withTenant(ctx.companyId, async (tx) => {
       const companyId = ctx.companyId;
       const { timeZone } = await getSettings(tx, companyId);
-      const open = await tx.hrAttendance.findMany({ where: { companyId, outAt: null }, include: { employee: person }, orderBy: { inAt: "asc" } });
+      const only = employeeIds ? { employeeId: { in: employeeIds } } : {};
+      const open = await tx.hrAttendance.findMany({ where: { companyId, outAt: null, ...only }, include: { employee: person }, orderBy: { inAt: "asc" } });
       const waiting = await tx.employee.findMany({
-        where: { companyId, status: "ACTIVE", hrAttendance: { none: { outAt: null } } }, select: { id: true, joiningDate: true, ...person.select }, orderBy: { code: "asc" },
+        where: { companyId, ...(employeeIds ? { id: { in: employeeIds } } : {}), status: "ACTIVE", hrAttendance: { none: { outAt: null } } }, select: { id: true, joiningDate: true, ...person.select }, orderBy: { code: "asc" },
       });
       return {
         today: today(timeZone),
@@ -141,17 +170,70 @@ export const attendanceService = {
       };
     }),
 
-  timesheet: (ctx: Ctx, { from, to, employeeId }: z.output<typeof rangeQuery>) =>
+  timesheet: (ctx: Ctx, { from, to, employeeId }: z.output<typeof rangeQuery>, employeeIds?: string[]) =>
     withTenant(ctx.companyId, async (tx) => {
       const companyId = ctx.companyId;
       const { timeZone } = await getSettings(tx, companyId);
       const end = to ?? today(timeZone);
       const start = from ?? `${end.slice(0, 7)}-01`;
       const rows = await tx.hrAttendance.findMany({
-        where: { companyId, date: { gte: utcDate(start), lte: utcDate(end) }, ...(employeeId ? { employeeId } : {}) },
+        // A scope given by the caller is never widened by the query.
+        where: {
+          companyId, date: { gte: utcDate(start), lte: utcDate(end) },
+          AND: [employeeId ? { employeeId } : {}, employeeIds ? { employeeId: { in: employeeIds } } : {}],
+        },
         include: { employee: person }, orderBy: [{ date: "desc" }, { inAt: "desc" }], take: 5000,
       });
-      return rows.map((r) => ({ ...view(r, timeZone), ...who(r.employee) }));
+      const policies = new Map((await tx.hrWorkPolicy.findMany({ where: { companyId }, select: { id: true, days: true } })).map((p) => [p.id, p]));
+      const policyOf = new Map(rows.map((r) => [r.employeeId, policies.get(r.employee.hr?.workPolicyId ?? "")]));
+      const figures = dayFigures(rows, (id, date) => breakOn(policyOf.get(id), date));
+      return rows.map((r) => {
+        const day = figures.get(r.id);
+        // Break and net are the day's, shown against its first shift.
+        return {
+          ...view(r, timeZone), ...who(r.employee),
+          breakMinutes: day?.breakMinutes ?? null, netMinutes: day?.netMinutes ?? null, netHours: day ? duration(day.netMinutes) : "",
+        };
+      });
+    }),
+
+  /** What someone clocking themselves needs to know first. */
+  selfStatus: (ctx: Ctx, employeeId: string) =>
+    withTenant(ctx.companyId, async (tx) => {
+      const companyId = ctx.companyId;
+      const settings = await getSettings(tx, companyId);
+      const employee = await lockEmployee(tx, companyId, employeeId);
+      const mode = modeOf(settings, employee);
+      const open = await tx.hrAttendance.findFirst({ where: { companyId, employeeId, outAt: null } });
+      return {
+        mode, today: today(settings.timeZone), open: open ? view(open, settings.timeZone) : null,
+        needsLocation: checksLocation(mode, open ? "out" : "in"),
+        locations: (await locationsFor(tx, companyId, employeeId)).map((l) => ({ name: l.name, radius: l.radius })),
+      };
+    }),
+
+  /** Someone clocking themselves in or out: now, and where their mode allows. */
+  selfClock: (ctx: Ctx, employeeId: string, direction: "in" | "out", position: Partial<Point>) =>
+    withTenant(ctx.companyId, async (tx) => {
+      const companyId = ctx.companyId;
+      const settings = await getSettings(tx, companyId);
+      const employee = await lockEmployee(tx, companyId, employeeId);
+      if (employee.status !== "ACTIVE") throw AppError.conflict("Your employee record is not active.");
+      const open = await tx.hrAttendance.findFirst({ where: { companyId, employeeId, outAt: null } });
+      if (direction === "in" && open) throw AppError.conflict("You are already clocked in.");
+      if (direction === "out" && !open) throw AppError.conflict("You are not clocked in.");
+      if (open && Date.now() - open.inAt.getTime() > MAX_SHIFT_MS) {
+        throw AppError.conflict("You forgot to clock out. Ask HR to enter the time the shift ended.");
+      }
+      const place = checksLocation(modeOf(settings, employee), direction) ? await locate(tx, companyId, employeeId, position) : null;
+      const source = place ? `Self (${place})` : "Self";
+      if (!open) await addShift(tx, ctx, employee, settings, { inAt: new Date(), outAt: null, source, note: null });
+      else {
+        const outAt = new Date();
+        await check(tx, companyId, employee, open.inAt, outAt, settings, open.id);
+        await tx.hrAttendance.update({ where: { id: open.id }, data: { outAt, outBy: ctx.user.name, outSource: source } });
+      }
+      await audit(tx, ctx, "Action", `attendance of ${employee.code}`, `Clocked ${direction}`);
     }),
 
   clockIn: (ctx: Ctx, input: z.output<typeof clockInSchema>) =>

@@ -1,8 +1,9 @@
 import { z } from "zod";
 import { seedPayrollCompany } from "../../../../payroll/src/setup";
-import { prisma, type Tx } from "../../../../src/database/prisma";
+import { prisma, withUser, type Tx } from "../../../../src/database/prisma";
 import { AppError } from "../../../../src/shared/errors";
-import { ALL_PERMISSIONS } from "../../shared/permissions";
+import { ALL_PERMISSIONS, EMPLOYEE_PERMISSIONS, MANAGER_PERMISSIONS } from "../../shared/permissions";
+import { DASHBOARD_NAMES, DASHBOARDS } from "../../shared/self";
 import { DEFAULT_SETTINGS } from "../../shared/settings";
 import { addDays, addMonths, TIME_ZONES, today, utcDate } from "../../shared/time";
 import { seedLists } from "../lists/lists.service";
@@ -27,12 +28,29 @@ async function seedHr(tx: Tx, companyId: string, { leaveStartMonth, timeZone }: 
   const year = Number(now.slice(0, 4)) - (now.slice(5, 7) < month ? 1 : 0);
   const start = `${year}-${month}-01`;
   await tx.hrLeavePeriod.create({ data: { companyId, startDate: utcDate(start), endDate: utcDate(addDays(addMonths(start, 12), -1)), status: "ACTIVE" } });
-  await tx.hrRole.create({ data: { companyId, name: "HR Administrator", nameKey: "hr administrator", permissions: [...ALL_PERMISSIONS] } });
+  await tx.hrRole.createMany({
+    data: [
+      { companyId, name: "HR Administrator", nameKey: "hr administrator", dashboard: "HR", permissions: [...ALL_PERMISSIONS] },
+      { companyId, name: "Manager", nameKey: "manager", dashboard: "MANAGER", permissions: [...MANAGER_PERMISSIONS] },
+      { companyId, name: "Employee", nameKey: "employee", dashboard: "EMPLOYEE", permissions: [...EMPLOYEE_PERMISSIONS] },
+    ],
+  });
 }
 
 export const companiesService = {
-  list: async (userId: string) =>
-    (await prisma.company.findMany({ where: { ownerId: userId, module: "HR" }, orderBy: { createdAt: "asc" } })).map((c) => ({ id: c.id, name: c.name })),
+  /** Every HR company the user belongs to, their own or one they accepted an invitation to, with their part in it. */
+  async list(userId: string) {
+    const memberships = await withUser(userId, (tx) => tx.hrMember.findMany({ where: { userId }, select: { companyId: true, dashboard: true } }));
+    const companies = await prisma.company.findMany({
+      where: { module: "HR", OR: [{ ownerId: userId }, { id: { in: memberships.map((m) => m.companyId) } }] }, orderBy: { createdAt: "asc" },
+    });
+    return companies.map((c) => {
+      const owner = c.ownerId === userId;
+      // The owner works as HR and as manager without being given either.
+      const dashboards = DASHBOARDS.filter((d) => (owner ? d !== "EMPLOYEE" : memberships.some((m) => m.companyId === c.id && m.dashboard === d)));
+      return { id: c.id, name: c.name, role: owner ? "Owner" : DASHBOARD_NAMES[dashboards[0]!], dashboards };
+    });
+  },
 
   async create(userId: string, input: Input) {
     const nameKey = input.name.toLowerCase().replace(/\s+/g, " ");

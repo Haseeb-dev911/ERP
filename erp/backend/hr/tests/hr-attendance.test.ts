@@ -118,3 +118,23 @@ describe("attendance", () => {
     expect((await sheetOf(id, day))[0].inSource).toBe("Import");
   });
 });
+
+describe("breaks", () => {
+  it("takes the scheduled break off the day once, keeping the hours as recorded", async () => {
+    const days = Array.from({ length: 7 }, (_, i) => ({ working: i < 5, start: "09:00", end: "18:00", breakMinutes: 60 }));
+    const policy = (await a.post("/work-policies", { name: "With break", type: "FIXED", days }).expect(201)).body.data.id;
+    const id = await employee("Breaks");
+    await assignPolicies(a, id, { workPolicyId: policy });
+    const monday = lastMonday();
+    await a.post("/attendance", shift(id, monday, "09:00", "13:00")).expect(201);
+    await a.post("/attendance", shift(id, monday, "14:00", "18:00")).expect(201);
+    // No longer than the break, and a day off: nothing is taken.
+    await a.post("/attendance", shift(id, addDays(monday, 1), "09:00", "09:45")).expect(201);
+    await a.post("/attendance", shift(id, addDays(monday, -1), "09:00", "12:00")).expect(201);
+    const rows = await sheetOf(id, addDays(monday, -1));
+    expect(rows.map((r: { date: string; inTime: string; workedMinutes: number; netMinutes: number | null }) => [r.date, r.inTime, r.workedMinutes, r.netMinutes])).toEqual([
+      [addDays(monday, 1), "09:00", 45, 45], [monday, "14:00", 240, null], [monday, "09:00", 240, 420], [addDays(monday, -1), "09:00", 180, 180],
+    ]);
+    expect(rows[2]).toMatchObject({ breakMinutes: 60, netHours: "7h 00m", totalHours: "4h 00m" });
+  });
+});

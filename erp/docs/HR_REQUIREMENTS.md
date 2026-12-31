@@ -1,6 +1,7 @@
 # HR Dashboard: requirements
 
-Source: the owner's task brief and "FastHR module - full map" (FastHR read live on 29 Dec 2026).
+Source: the owner's task briefs and "FastHR module - full map" (FastHR read live on 29 Dec 2026).
+What was checked in FastHR afterwards is in [HR_REFERENCE_VERIFICATION.md](HR_REFERENCE_VERIFICATION.md).
 
 ## How to read this
 
@@ -17,20 +18,19 @@ Status: **Done**, **Partial** (what is missing is stated) or **Not built**.
 | # | Decision | Status |
 |---|---|---|
 | O1 | Sign in, choose Accounts, HR or Payroll; each module has its own companies starting with no data | Done. Accounts shows as not yet available |
-| O2 | The creator of an HR company works as HR | Done |
-| O3 | Build users, roles and permissions now | Partial. Roles and permission checks are built. Inviting users (and therefore Online Access) is **Not built** |
-| O4 | Manager and Employee logins come in a later phase | Not built, as decided |
+| O2 | The creator of an HR company is its Owner, with HR and Manager abilities | Done |
+| O3 | Users, roles, permissions, invitations and Online Access | Done |
+| O4 | Manager and Employee access can be given now; their dashboards come later | Access and APIs done. **Screens not built**, as decided |
 | O5 | Add an employee with a name first; payroll details later | Done. Payroll runs skip incomplete employees and list them |
-
-Reading of O3 and O4 taken together: the permission system is in place now, and the screens that
-give other people a login belong to the later phase. **[Implementation decision]**
+| O6 | A user may own companies and be invited to others, with a role in each; sign-up stays open | Done. The company list shows the role |
+| O7 | Pro rata rounds up; termination counts from joining; breaks are subtracted; carry forward and progression as described | Done. See [business logic](HR_BUSINESS_LOGIC.md) |
 
 ## Dashboard
 
 | Requirement | Tag | Status |
 |---|---|---|
 | Quick Actions: Add New Employee, Leave Listing, Claim Listing, Overtime, TOIL, Clock In, Clock Out | [Observed] | Done |
-| Employee Overview: Total, Online Access, On Leave today, Late Arrivals | [Observed] | Done. Online Access is 0 until invitations exist |
+| Employee Overview: Total, Online Access, On Leave today, Late Arrivals | [Observed] | Done |
 | Pending Approvals: Leave, TOIL, Overtime, Expenses | [Observed] | Done |
 | Attendance: Clock In List, Clock Out List | [Observed] | Done |
 | Leave Status: Today, Tomorrow, This Week | [Observed] | Done |
@@ -43,13 +43,13 @@ give other people a login belong to the later phase. **[Implementation decision]
 |---|---|---|
 | List with filters Department, Team, Location, Is Manager, Job Title | [Observed] | Done |
 | Columns ID, Ref No., Preferred Name, Mobile, Email, Department, Team, Manager, Title, First and Last Name, Job Title, Joining Date, Status | [Observed] | Done |
-| Column "Roles" | [Observed] | Not built: no employee has a login yet |
+| Column "Roles" | [Observed] | Done. Shown to people who manage users and roles **[Implementation decision]** |
 | Add: First, Middle, Last Name, Group | [Observed] | Done |
 | Import: template, upload, validate, errors, import | [Observed] | Done. All rows or none **[Implementation decision]** |
-| Online Access (gives a login) | [Observed] | Not built (next phase) |
+| Online Access (gives a login by email invitation) | [Observed] | Done |
 | Delete | [Observed] | Done. Refused when the employee has payroll or HR history; record a termination instead **[Implementation decision]** |
 | Block duplicate Ref No. and work email | [Implementation decision] | Done |
-| Entries per page, sortable columns, tick boxes | [Observed] | Not built. Lists have search and filters and show every row |
+| Entries per page, sortable columns, tick boxes | [Observed] | Done. Tick boxes where a bulk action exists |
 
 ## Employee profile (19 tabs)
 
@@ -63,11 +63,11 @@ Equipment, Previous Employment, Termination, Bank Details. **[Observed]** fields
 | A new bank record deactivates the previous one | [Observed] | Done, and copied to the payroll record **[Implementation decision]** |
 | Bank and medical records need their own permissions | [Implementation decision] | Done (grievances use the medical permission) |
 | Attachments on Education, Documents, Equipment | [Observed] | Done. 5 files, 2 MB each |
-| Reminder fields | [Observed] | Partial. Stored and shown; **no reminder is sent** |
-| Header Print with a print template | [Observed] | Partial. Prints the page; no templates |
-| Photo upload with crop | [Observed] | Not built |
+| Reminder fields | [Observed] | Done. In-app, and email when switched on |
+| Header Print with a print template | [Observed] | Done |
+| Photo upload with crop | [Observed] | Partial. Upload with an automatic centre crop; no crop editor |
 | Several equipment item rows in one record | [Observed] | Partial. One item per record **[Implementation decision]** |
-| History popup and Previous / Next on records | [Observed] | Not built. Changes are in Settings → Logs |
+| History popup and Previous / Next on records | [Observed] | Partial. Previous / Next done; no history popup (changes are in Settings → Logs) |
 
 ## Leaves
 
@@ -84,11 +84,11 @@ Equipment, Previous Employment, Termination, Bank Details. **[Observed]** fields
 | Pending leave reduces the balance | [Observed] | Done |
 | Block a request above the allowance | [Observed] | Done, unless the policy allows over booking |
 | Approve, reject | [Observed] | Done. Also cancel **[Implementation decision]** |
-| Row action Print; ID column | [Observed] | Not built |
+| Row action Print; ID column | [Observed] | Partial. Row Print done; no ID column |
 | What Approve and Reject change in FastHR | [Not confirmed] | See business logic |
 | Balances, adjustments, policy swap, leave periods | [Observed] | Done |
-| "Calculate Leave Adjustment" (joining, termination, swap) | [Observed] | **Not built**: the formula is [Not confirmed] |
-| Proration, progression, carry forward, lifetime limits | [Observed] fields, [Not confirmed] formulas | **Stored, not applied** |
+| "Calculate Leave Adjustment" (joining, termination, swap) | [Observed] | Done. Nothing is saved until Post |
+| Proration, progression, carry forward, lifetime limits | [Observed] fields; rules verified or the owner's | Done. Hour units are not supported |
 
 ## Attendance
 
@@ -101,9 +101,9 @@ Equipment, Previous Employment, Termination, Bank Details. **[Observed]** fields
 | Cannot record without a joining date | [Observed] | Done |
 | Forgotten shift stays open | [Observed] | It is shown as "Missing clock-out" after 24 h and must be closed with the real time **[Implementation decision]** |
 | Exact total hours and Late Mark formula | [Not confirmed] | Documented in business logic |
-| Attendance modes Onsite, Flexible, Flexible Check-out | [Observed] | Partial. Saved and reported, **not enforced** |
+| Attendance modes Onsite, Flexible, Flexible Check-out | [Observed] | Done for self clock-in. The Employee screens that would use it are not built; the API enforces it |
 | Attendance lock date | [Observed] | Done |
-| Locations with radius and coordinates | [Observed] | Partial. Stored; no map, employee assignment or geofencing |
+| Locations with radius and coordinates | [Observed] | Partial. Employee assignment and geofencing done; no map |
 
 ## TOIL and overtime
 
@@ -130,10 +130,10 @@ Equipment, Previous Employment, Termination, Bank Details. **[Observed]** fields
 | Requirement | Tag | Status |
 |---|---|---|
 | Year calendar per employee; team week; colours by type; leave details | [Observed] | Done |
-| Kudos feed, search, filters, badges, leaderboard | [Observed] | Done. HR may also add kudos **[Implementation decision]**: in FastHR only employees add them, and there is no employee login yet |
+| Kudos feed, search, filters, badges, leaderboard | [Observed] | Done. HR may also add kudos **[Implementation decision]** |
 | Received and Given tabs; "Total Points" | [Observed] | Not built. The points per badge are [Not confirmed], so the board ranks by count |
-| Documents: type, issuer, dates, files, mandatory, read status, reminders | [Observed] | Done. Due reminders are shown on the page, not emailed |
-| "Notify all users", bulk delete | [Observed] | Not built |
+| Documents: type, issuer, dates, files, mandatory, read status, reminders | [Observed] | Done |
+| "Notify all users", bulk delete | [Observed] | Partial. Bulk delete done; no "Notify all users" (employees have no screen to read documents on) |
 
 ## Reports
 
@@ -142,24 +142,25 @@ All 11 reports are built with their criteria, columns, Excel, PDF and print. **[
 | Requirement | Tag | Status |
 |---|---|---|
 | Favourites | [Observed] | Done, kept in the browser |
-| Report Settings: title, columns, orientation | [Observed] | Partial. Title, hidden columns and orientation only. No business header designer, reorder, widths, margins |
+| Report Settings: title, columns, orientation, header, widths, margins | [Observed] | Done. Screen, Excel and PDF follow them |
 
 ## Settings
 
 | Item | Status |
 |---|---|
 | 33 predefined lists | Done. Departments and job titles are the payroll tables |
-| Work Policy, Leave Policy, Public Holiday, Leave Period | Done (no Duplicate, no "Assign Work Policy" popup) |
-| Global Settings (leave types per view, TOIL expiry) | Done. Manager and Employee ticks are saved for the next phase |
-| Attendance Settings, Locations | Done / Partial (see Attendance) |
+| Work Policy, Leave Policy, Public Holiday, Leave Period | Done |
+| Global Settings (leave types per view, TOIL expiry) | Done |
+| Attendance Settings, Locations | Done, without a map |
 | Expense Types and Tags | Done |
-| Notification Templates (4) | Done. Off by default **[Implementation decision]** |
-| Content Settings | Partial. Hiding columns and tabs; no rename or reorder |
-| Users and Roles | Partial. Roles with permissions; users are listed; none can be added yet |
+| Notification Templates (7) | Done. Off by default **[Implementation decision]** |
+| Content Settings | Done. Hide, rename and reorder |
+| Users and Roles | Done |
 | Logs | Done |
 | Business Information, E-Signature, Payroll Printing | Reused from payroll (owner only) |
-| Print templates for the 6 HR documents | **Not built** |
-| Notifications panel (bell), My Profile, records per page, IP restriction, data limits by Group | Not built |
+| Print templates for the 6 HR documents | Done. "V.ID" and "Created By / On" are not stored, so they are not offered |
+| Notifications panel (bell), My Profile, records per page | Done |
+| IP restriction, data limits by Group | Not built |
 
 ## Payroll inside HR
 
@@ -175,9 +176,10 @@ Wrong form title on Kudos; spelling errors; later shifts marked late; open shift
 
 ## Questions for the owner [Not confirmed]
 
-1. Proration, carry forward and progression formulas.
-2. Points per kudos badge.
-3. Whether approved overtime should be paid through payroll, or converted to TOIL, and at what rate.
+1. Points per kudos badge.
+2. Whether approved overtime should be paid through payroll, or converted to TOIL, and at what rate.
+3. Whether unpaid leave and late arrivals should flow from HR into payroll, and by what rule.
 4. What "Group" limits.
-5. What the attendance modes must enforce, and whether clock-in must be location checked.
-6. Whether a claim marked Paid must post to payroll or accounts.
+5. Whether a claim marked Paid must post to payroll or accounts.
+6. Flexible Check-out: the location is checked on the way in only. Confirm.
+7. Whether the owner should be allowed to approve their own request.

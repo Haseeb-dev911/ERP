@@ -1,14 +1,16 @@
 "use client";
-import { Pencil, Plus, Trash2 } from "lucide-react";
+import { ChevronDown, ChevronUp, Pencil, Plus, Trash2 } from "lucide-react";
 import { useSearchParams } from "next/navigation";
 import { useState } from "react";
 import { FormModal } from "@/components/form";
 import { PageLink } from "@/components/page-link";
-import { DataTable, Modal, PageHeader, Pending } from "@/components/ui";
+import { DataTable, PageHeader, Pending } from "@/components/ui";
 import { useAct, useGet } from "@/lib/query";
 import { Panel, Status, Tabs, useRemove } from "../components";
-import { title, useCan, useHr, useMeta, type Meta } from "../lib";
+import { title, useCan, useHr, useMeta, type Content as SavedContent, type ContentList } from "../lib";
 import { ExpenseTypes, Holidays, LeavePeriods, LeavePolicies, Locations, WorkPolicies } from "./settings-policies";
+import { UsersAndRoles } from "./users-roles";
+import { PrintTemplates } from "./print-templates";
 
 type Note = { enabled: boolean; subject: string; text: string };
 interface Settings {
@@ -17,7 +19,7 @@ interface Settings {
   toilExpiryMonths: number;
   attendance: { scope: "GLOBAL" | "EMPLOYEE"; mode: string; lockDate: string | null };
   notifications: Record<string, Note>;
-  content: Record<"employees" | "leaves" | "expenses" | "tabs", string[]>;
+  content: SavedContent;
 }
 
 const CATEGORIES = ["ANNUAL", "CASUAL", "SICK", "OTHER", "TOIL"];
@@ -78,7 +80,7 @@ function Global({ settings }: { settings: Settings }) {
               ))}
             </tbody>
           </table>
-          <p className="muted text-xs">The manager and employee views arrive with user invitations.</p>
+          <p className="muted text-xs">The manager and employee columns apply to requests made with manager and employee access.</p>
         </div>
       </div>
       <SaveButton show={manage} onClick={() => save({ timeZone, leaveTypes, toilExpiryMonths: Number(expiry) })} />
@@ -95,7 +97,7 @@ function EmployeeModes() {
   const count = Object.keys(changed).length;
   return (
     <>
-      <DataTable source={list} empty="No active employees." search={(r) => `${r.employee} ${r.code}`}
+      <DataTable controls source={list} empty="No active employees." search={(r) => `${r.employee} ${r.code}`}
         toolbar={can("settings.manage") && (
           <button className="btn btn-primary" disabled={!count} onClick={async () => {
             const modes = Object.entries(changed).map(([employeeId, mode]) => ({ employeeId, mode }));
@@ -105,7 +107,7 @@ function EmployeeModes() {
         columns={[
           { head: "ID", cell: (r) => r.code }, { head: "Employee", cell: (r) => r.employee }, { head: "Department", cell: (r) => r.department || "—" },
           { head: "Attendance Mode", cell: (r) => (
-            <select className="input !w-52" aria-label={`Mode of ${r.employee}`} disabled={!can("settings.manage")} value={changed[r.id] ?? r.mode}
+            <select className="input w-52!" aria-label={`Mode of ${r.employee}`} disabled={!can("settings.manage")} value={changed[r.id] ?? r.mode}
               onChange={(e) => setChanged((c) => ({ ...c, [r.id]: e.target.value }))}>
               {MODES.map((m) => <option key={m}>{m}</option>)}
             </select>
@@ -132,7 +134,7 @@ function AttendanceSettings({ settings }: { settings: Settings }) {
           </label>
           <label><span className="label">Lock attendance up to</span><input className="input" type="date" disabled={!manage} value={value.lockDate} onChange={(e) => setValue({ ...value, lockDate: e.target.value })} /></label>
         </div>
-        <p className="muted mt-2 text-xs">Records on or before the lock date cannot be added, changed or deleted. The mode is recorded and reported; location checks are not enforced yet.</p>
+        <p className="muted mt-2 text-xs">Records on or before the lock date cannot be added, changed or deleted. Modes apply when employees clock themselves in and out: Onsite checks their location both ways, Flexible Check-out only on the way in, Flexible not at all. HR and managers clocking others are not location-checked.</p>
         <SaveButton show={manage} onClick={() => save({ attendance: { ...value, lockDate: value.lockDate || null } })} />
       </Panel>
       {settings.attendance.scope === "EMPLOYEE" && <EmployeeModes />}
@@ -141,7 +143,8 @@ function AttendanceSettings({ settings }: { settings: Settings }) {
 }
 
 const NOTES: [key: string, label: string][] = [
-  ["leaveRequest", "Leave request"], ["leaveDecision", "Leave approved or rejected"], ["claimRequest", "Expense claim submitted"], ["claimDecision", "Expense claim decided"],
+  ["leaveRequest", "Leave request"], ["leaveDecision", "Leave approved or rejected"], ["claimRequest", "Expense claim submitted"], ["claimDecision", "Expense claim approved, rejected or returned"],
+  ["timeRequest", "TOIL or overtime entered"], ["timeDecision", "TOIL or overtime decided"], ["documentReminder", "Document and record reminders"],
 ];
 
 function Notifications({ settings }: { settings: Settings }) {
@@ -150,7 +153,7 @@ function Notifications({ settings }: { settings: Settings }) {
   const change = (key: string, next: Partial<Note>) => setNotes((n) => ({ ...n, [key]: { ...n[key]!, ...next } }));
   return (
     <div className="space-y-4">
-      <p className="muted">Emails are off until you switch them on. They use the email settings of the server. Placeholders in braces, such as {"{employee_name}"}, are filled in when sent.</p>
+      <p className="muted">These always appear under the bell. Emails are off until you switch them on, and go only to people who have accepted online access to this company. Placeholders in braces, such as {"{employee_name}"}, are filled in when sent.</p>
       {NOTES.map(([key, label]) => (
         <Panel key={key} title={label}>
           <label className="mb-2 flex items-center gap-2"><input type="checkbox" disabled={!manage} checked={notes[key]!.enabled} onChange={(e) => change(key, { enabled: e.target.checked })} />Send this email</label>
@@ -163,8 +166,8 @@ function Notifications({ settings }: { settings: Settings }) {
   );
 }
 
-const CONTENT: [key: keyof Settings["content"], label: string, items: [string, string][]][] = [
-  ["employees", "Employee list columns", [["refNo", "Ref No."], ["preferredName", "Preferred Name"], ["mobile", "Mobile"], ["email", "Email"], ["department", "Department"], ["team", "Team"], ["manager", "Manager"], ["title", "Title"], ["firstName", "First Name"], ["lastName", "Last Name"], ["jobTitle", "Job Title"], ["joiningDate", "Joining Date"], ["status", "Status"]]],
+const CONTENT: [key: ContentList, label: string, items: [string, string][]][] = [
+  ["employees", "Employee list columns", [["refNo", "Ref No."], ["preferredName", "Preferred Name"], ["mobile", "Mobile"], ["email", "Email"], ["department", "Department"], ["team", "Team"], ["manager", "Manager"], ["title", "Title"], ["firstName", "First Name"], ["lastName", "Last Name"], ["jobTitle", "Job Title"], ["joiningDate", "Joining Date"], ["roles", "Roles"], ["status", "Status"]]],
   ["leaves", "Leave list columns", [["department", "Department"], ["team", "Team"], ["jobTitle", "Job Title"], ["leaveType", "Leave Type"], ["units", "Units Consumed"], ["decidedBy", "Approved / Rejected By"]]],
   ["expenses", "Expense list columns", [["department", "Department"], ["team", "Team"], ["tag", "Expense Tag"], ["amount", "Amount"], ["tax", "Tax Amount"]]],
   ["tabs", "Employee profile tabs", [["emergency", "Emergency Contact"], ["note", "Notes"], ["training", "Training"], ["membership", "Membership"], ["education", "Education"], ["appraisal", "Appraisal"], ["objective", "Objective"], ["deliverable", "Deliverable"], ["medical", "Medical Fact"], ["grievance", "Grievance"], ["document", "Documents"], ["equipment", "Equipment"], ["previousEmployment", "Previous Employment"]]],
@@ -172,24 +175,53 @@ const CONTENT: [key: keyof Settings["content"], label: string, items: [string, s
 
 function Content({ settings }: { settings: Settings }) {
   const { manage, save } = useSave();
-  const [hidden, setHidden] = useState(settings.content);
+  const [content, setContent] = useState<SavedContent>(settings.content);
+  /** The list's items in their saved order; any the order does not mention follow. */
+  const inOrder = (key: ContentList, items: [string, string][]) => {
+    const order = content.order?.[key] ?? [];
+    const at = (item: string) => (order.indexOf(item) + 1 || order.length + 1);
+    return [...items].sort((a, b) => at(a[0]) - at(b[0]));
+  };
+  const move = (key: ContentList, shown: [string, string][], from: number, to: number) => {
+    const order = shown.map(([item]) => item);
+    order.splice(to, 0, ...order.splice(from, 1));
+    setContent((c) => ({ ...c, order: { ...c.order, [key]: order } }));
+  };
+  const rename = (name: string, value: string) => setContent((c) => ({ ...c, labels: { ...c.labels, [name]: value } }));
   return (
     <div className="space-y-4">
-      <p className="muted">Unticked items are hidden from the screens. This tidies the screens only; who may see data is set by roles.</p>
-      {CONTENT.map(([key, label, items]) => (
-        <Panel key={key} title={label}>
-          <div className="grid gap-1 sm:grid-cols-3">
-            {items.map(([item, name]) => (
-              <label key={item} className="flex items-center gap-2">
-                <input type="checkbox" disabled={!manage} checked={!hidden[key].includes(item)}
-                  onChange={(e) => setHidden((h) => ({ ...h, [key]: e.target.checked ? h[key].filter((x) => x !== item) : [...h[key], item] }))} />
-                {name}
-              </label>
-            ))}
-          </div>
-        </Panel>
-      ))}
-      <SaveButton show={manage} onClick={() => save({ content: hidden })} />
+      <p className="muted">Untick to hide, type to rename, and use the arrows to reorder. This arranges the screens only; who may see data is set by roles.</p>
+      {CONTENT.map(([key, label, items]) => {
+        const shown = inOrder(key, items);
+        return (
+          <Panel key={key} title={label}>
+            <ul className="space-y-1">
+              {shown.map(([item, name], i) => (
+                <li key={item} className="flex flex-wrap items-center gap-2">
+                  <label className="flex w-52 items-center gap-2">
+                    <input type="checkbox" disabled={!manage} checked={!content[key].includes(item)}
+                      onChange={(e) => setContent((c) => ({ ...c, [key]: e.target.checked ? c[key].filter((x) => x !== item) : [...c[key], item] }))} />
+                    {name}
+                  </label>
+                  <input className="input w-56!" maxLength={40} disabled={!manage} placeholder={name} aria-label={`Name shown for ${name}`}
+                    value={content.labels?.[`${key}.${item}`] ?? ""} onChange={(e) => rename(`${key}.${item}`, e.target.value)} />
+                  {manage && (
+                    <>
+                      <button type="button" className="btn px-2!" disabled={i === 0} aria-label={`Move ${name} up`} onClick={() => move(key, shown, i, i - 1)}><ChevronUp size={14} /></button>
+                      <button type="button" className="btn px-2!" disabled={i === shown.length - 1} aria-label={`Move ${name} down`} onClick={() => move(key, shown, i, i + 1)}><ChevronDown size={14} /></button>
+                    </>
+                  )}
+                </li>
+              ))}
+            </ul>
+          </Panel>
+        );
+      })}
+      <div className="flex flex-wrap items-center gap-2">
+        {manage && <button type="button" className="btn" onClick={() => setContent({ employees: [], leaves: [], expenses: [], tabs: [], labels: {}, order: {} })}>Reset to default</button>}
+        {/* An emptied name box means the usual name. */}
+        <SaveButton show={manage} onClick={() => save({ content: { ...content, labels: Object.fromEntries(Object.entries(content.labels ?? {}).filter(([, v]) => v.trim())) } })} />
+      </div>
     </div>
   );
 }
@@ -210,14 +242,14 @@ function Lists() {
     <>
       <div className="mb-3 flex flex-wrap items-end justify-between gap-2">
         <label><span className="label">Predefined list</span>
-          <select className="input !w-64" value={list} onChange={(e) => setList(e.target.value)}>
+          <select className="input w-64!" value={list} onChange={(e) => setList(e.target.value)}>
             {meta.data?.lists.map((l) => <option key={l.key} value={l.key}>{l.label}</option>)}
           </select>
         </label>
         {manage && <button className="btn btn-primary" onClick={() => setEditing("new")}><Plus size={15} />Add Value</button>}
       </div>
       {current?.system && <p className="muted mb-3">These values are shared with payroll and cannot be changed.</p>}
-      <DataTable source={values} empty="No values yet." search={(r) => `${r.code} ${r.name}`} columns={[
+      <DataTable controls source={values} empty="No values yet." search={(r) => `${r.code} ${r.name}`} columns={[
         { head: "Code", cell: (r) => r.code }, { head: "Name", cell: (r) => r.name }, { head: "Detail", cell: (r) => r.detail ?? "—" },
         { head: "Status", cell: (r) => <Status value={r.active ? "Active" : "Inactive"} /> },
         { head: "Action", cell: (r) => manage && (
@@ -240,86 +272,6 @@ function Lists() {
   );
 }
 
-interface Role { id: string; name: string; permissions: string[]; users: number }
-
-function RoleForm({ role, groups, onClose }: { role: Role | null; groups: Meta["permissionGroups"] | Record<string, Record<string, string>>; onClose: () => void }) {
-  const { api } = useHr();
-  const act = useAct();
-  const [name, setName] = useState(role?.name ?? "");
-  const [chosen, setChosen] = useState(new Set(role?.permissions));
-  const [busy, setBusy] = useState(false);
-  const toggle = (keys: string[], on: boolean) => setChosen((c) => {
-    const next = new Set(c);
-    for (const key of keys) {
-      if (on) next.add(key);
-      else next.delete(key);
-    }
-    return next;
-  });
-  return (
-    <Modal title={role ? "Edit Role" : "Add Role"} onClose={onClose} wide>
-      <div className="space-y-3">
-        <label className="block"><span className="label">Role name *</span><input className="input" maxLength={60} value={name} onChange={(e) => setName(e.target.value)} /></label>
-        {Object.entries(groups as Record<string, Record<string, string>>).map(([group, permissions]) => {
-          const keys = Object.keys(permissions);
-          return (
-            <fieldset key={group} className="rounded-lg border p-3" style={{ borderColor: "var(--line)" }}>
-              <legend className="label">
-                <label className="flex items-center gap-2"><input type="checkbox" checked={keys.every((k) => chosen.has(k))} onChange={(e) => toggle(keys, e.target.checked)} />{group}</label>
-              </legend>
-              <div className="grid gap-1 sm:grid-cols-2">
-                {Object.entries(permissions).map(([key, label]) => (
-                  <label key={key} className="flex items-center gap-2"><input type="checkbox" checked={chosen.has(key)} onChange={(e) => toggle([key], e.target.checked)} />{label}</label>
-                ))}
-              </div>
-            </fieldset>
-          );
-        })}
-        <div className="flex justify-end gap-2">
-          <button className="btn" onClick={onClose}>Cancel</button>
-          <button className="btn btn-primary" disabled={busy || !name.trim() || !chosen.size} onClick={async () => {
-            setBusy(true);
-            const body = { name, permissions: [...chosen] };
-            if (await act(role ? `${api}/roles/${role.id}` : `${api}/roles`, role ? "PUT" : "POST", body, "Role saved.")) onClose();
-            else setBusy(false);
-          }}>{busy ? "Saving…" : "Save"}</button>
-        </div>
-      </div>
-    </Modal>
-  );
-}
-
-function UsersAndRoles() {
-  const { api } = useHr();
-  const meta = useMeta();
-  const remove = useRemove();
-  const roles = useGet<Role[]>(`${api}/roles`);
-  const users = useGet<{ id: string; name: string; email: string | null; mobile: string | null; role: string }[]>(`${api}/users`);
-  const [editing, setEditing] = useState<Role | "new" | null>(null);
-  return (
-    <div className="space-y-4">
-      <Panel title="Users">
-        <DataTable source={users} empty="No users." columns={[
-          { head: "Name", cell: (u) => u.name }, { head: "Email", cell: (u) => u.email ?? "—" }, { head: "Mobile", cell: (u) => u.mobile ?? "—" }, { head: "Role", cell: (u) => u.role },
-        ]} />
-        <p className="muted mt-2 text-xs">Inviting employees and managers to sign in is not available yet. Roles defined here will apply to them when it is.</p>
-      </Panel>
-      <Panel title="Roles" actions={<button className="btn btn-primary" onClick={() => setEditing("new")}><Plus size={15} />Add Role</button>}>
-        <DataTable source={roles} empty="No roles yet." columns={[
-          { head: "Role", cell: (r) => r.name }, { head: "Permissions", num: true, cell: (r) => r.permissions.length }, { head: "Users", num: true, cell: (r) => r.users },
-          { head: "Action", cell: (r) => (
-            <div className="flex gap-1">
-              <button className="btn" aria-label="Edit" onClick={() => setEditing(r)}><Pencil size={14} /></button>
-              <button className="btn btn-danger" aria-label="Delete" onClick={() => remove(`${api}/roles/${r.id}`, `role ${r.name}`)}><Trash2 size={14} /></button>
-            </div>
-          ) },
-        ]} />
-      </Panel>
-      {editing && meta.data && <RoleForm role={editing === "new" ? null : editing} groups={meta.data.permissionGroups} onClose={() => setEditing(null)} />}
-    </div>
-  );
-}
-
 interface Log { id: string; event: string; record: string; summary: string; userName: string; createdAt: string; ip: string | null }
 
 function Logs() {
@@ -336,12 +288,12 @@ function Logs() {
     <>
       <div className="mb-3 flex flex-wrap items-end gap-2">
         <label><span className="label">Event</span>
-          <select className="input !w-36" value={filter.event} onChange={(e) => set("event", e.target.value)}>
+          <select className="input w-36!" value={filter.event} onChange={(e) => set("event", e.target.value)}>
             <option value="">All</option>{["Created", "Updated", "Deleted", "Action", "Import", "Export"].map((e) => <option key={e}>{e}</option>)}
           </select>
         </label>
         {([["user", "User", "text"], ["search", "Record", "search"], ["from", "From", "date"], ["to", "To", "date"]] as const).map(([key, label, type]) => (
-          <label key={key}><span className="label">{label}</span><input className="input !w-40" type={type} value={filter[key]} onChange={(e) => set(key, e.target.value)} /></label>
+          <label key={key}><span className="label">{label}</span><input className="input w-40!" type={type} value={filter[key]} onChange={(e) => set(key, e.target.value)} /></label>
         ))}
       </div>
       {!logs.data ? <Pending error={logs.error} /> : (
@@ -376,7 +328,7 @@ export function HrSettings() {
     ["work", "Work Policy", "settings.view"], ["leave", "Leave Policy", "settings.view"], ["holidays", "Public Holidays", "settings.view"],
     ["periods", "Leave Period", "settings.view"], ["global", "Global Settings", "settings.view"], ["attendance", "Attendance Settings", "settings.view"],
     ["locations", "Attendance Locations", "settings.view"], ["expenses", "Expense Types and Tags", "settings.view"], ["lists", "Predefined Lists", "settings.view"],
-    ["notifications", "Notification Templates", "settings.view"], ["content", "Content Settings", "settings.view"], ["roles", "Users and Roles", "roles.manage"], ["logs", "Logs", "logs.view"],
+    ["notifications", "Notification Templates", "settings.view"], ["printing", "Print Templates", "settings.view"], ["content", "Content Settings", "settings.view"], ["roles", "Users and Roles", "roles.manage"], ["logs", "Logs", "logs.view"],
   ] as const).filter(([, , permission]) => can(permission));
   const [picked, setPicked] = useState<string | null>(wanted);
   if (!meta.data) return <Pending error={meta.error} />;
@@ -396,6 +348,7 @@ export function HrSettings() {
         : section === "expenses" ? <ExpenseTypes />
         : section === "lists" ? <Lists />
         : section === "notifications" ? <WithSettings>{(s) => <Notifications settings={s} />}</WithSettings>
+        : section === "printing" ? <PrintTemplates />
         : section === "content" ? <WithSettings>{(s) => <Content settings={s} />}</WithSettings>
         : section === "roles" ? <UsersAndRoles />
         : <Logs />}

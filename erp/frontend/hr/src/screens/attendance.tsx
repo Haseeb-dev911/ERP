@@ -13,6 +13,8 @@ interface Who { code: string; employee: string; department: string; departmentId
 interface Shift extends Who {
   id: string; employeeId: string; date: string; inDate: string; inTime: string; inBy: string; inSource: string; outDate: string; outTime: string;
   outBy: string | null; outSource: string | null; note: string | null; totalHours: string; status: string;
+  /** The day's figures, on its first shift only. */
+  breakMinutes?: number | null; netHours?: string;
 }
 interface Waiting extends Who { id: string; ready: boolean }
 interface Board { today: string; clockIn: Waiting[]; clockOut: Shift[] }
@@ -115,31 +117,32 @@ export function Attendance() {
         <Filter label="Employee" value={filter.employee} onChange={set("employee")} options={employeeChoices(options.data)} />
         {tab === "timesheet" && (["from", "to"] as const).map((key) => (
           <label key={key}><span className="label">{key === "from" ? "From" : "To"}</span>
-            <input className="input !w-40" type="date" value={key === "from" ? from : range.to || today} onChange={(e) => setRange((r) => ({ ...r, [key]: e.target.value }))} />
+            <input className="input w-40!" type="date" value={key === "from" ? from : range.to || today} onChange={(e) => setRange((r) => ({ ...r, [key]: e.target.value }))} />
           </label>
         ))}
       </div>
 
       {tab === "in" && (
-        <DataTable source={{ data: matching(board.data?.clockIn), error: board.error, isLoading: board.isLoading }} empty="Everyone active is clocked in." toolbar={bulk("in")}
+        <DataTable controls source={{ data: matching(board.data?.clockIn), error: board.error, isLoading: board.isLoading }} empty="Everyone active is clocked in." toolbar={bulk("in")}
           columns={[tick<Waiting>(), ...people<Waiting>(), { head: "Action", cell: (r) => manage && (r.ready
             ? <button className="btn" onClick={() => setPunching({ mode: "in", ids: [r.id] })}>Clock In</button>
             : <span className="muted text-xs">Set a joining date first</span>) }]} />
       )}
       {tab === "out" && (
-        <DataTable source={{ data: matching(board.data?.clockOut), error: board.error, isLoading: board.isLoading }} empty="No one is clocked in." toolbar={bulk("out")}
+        <DataTable controls source={{ data: matching(board.data?.clockOut), error: board.error, isLoading: board.isLoading }} empty="No one is clocked in." toolbar={bulk("out")}
           columns={[tick<Shift>(), ...people<Shift>().slice(1),
             { head: "Clock-in Time", cell: (r) => (r.inDate === board.data?.today ? r.inTime : `${r.inDate} ${r.inTime}`) },
             { head: "Clock-in By", cell: (r) => r.inBy }, { head: "Source", cell: (r) => r.inSource }, { head: "Status", cell: (r) => <Status value={r.status} /> },
             { head: "Action", cell: (r) => manage && <button className="btn" onClick={() => setPunching({ mode: "out", ids: [r.id] })}>Clock Out</button> }]} />
       )}
       {tab === "timesheet" && (
-        <DataTable source={{ data: matching(sheet.data), error: sheet.error, isLoading: sheet.isLoading }} empty="No records in these dates." search={(r) => `${r.employee} ${r.code}`}
+        <DataTable controls source={{ data: matching(sheet.data), error: sheet.error, isLoading: sheet.isLoading }} empty="No records in these dates." search={(r) => `${r.employee} ${r.code}`}
           columns={[...people<Shift>(),
             { head: "Date", cell: (r) => r.date },
             { head: "Clock-in", cell: (r) => <>{r.inTime}<span className="muted block text-xs">{r.inBy} · {r.inSource}</span></> },
             { head: "Clock-out", cell: (r) => r.outTime ? <>{r.outDate === r.date ? r.outTime : `${r.outDate} ${r.outTime}`}<span className="muted block text-xs">{r.outBy} · {r.outSource}</span></> : "—" },
             { head: "Total Hours", num: true, cell: (r) => r.totalHours || "—" },
+            { head: "Day Net Hours", num: true, cell: (r) => r.netHours ? <>{r.netHours}{!!r.breakMinutes && <span className="muted block text-xs">after {r.breakMinutes} min break</span>}</> : "—" },
             { head: "Status", cell: (r) => <Status value={r.status} /> },
             { head: "Action", cell: (r) => manage && (
               <div className="flex gap-1">

@@ -1,6 +1,7 @@
 "use client";
 import { Check, Paperclip, Pencil, Plus, Trash2 } from "lucide-react";
 import { useState } from "react";
+import { askConfirm } from "@/components/confirm";
 import { FormModal } from "@/components/form";
 import { DataTable, Modal, PageHeader, type Column } from "@/components/ui";
 import { useAct, useGet } from "@/lib/query";
@@ -26,10 +27,10 @@ export function CompanyDocuments() {
   const manage = can("documents.manage");
   const due = list.data?.filter((d) => d.reminderDue) ?? [];
   const columns: Column<Document>[] = [
-    { head: "Title", cell: (d) => <>{d.title}{d.description && <span className="muted block text-xs">{d.description}</span>}</> },
+    { head: "Title", sort: (d) => d.title, cell: (d) => <>{d.title}{d.description && <span className="muted block text-xs">{d.description}</span>}</> },
     { head: "Type", cell: (d) => d.type },
     { head: "Issued On", cell: (d) => d.issuedOn || "—" },
-    { head: "Expire On", cell: (d) => d.expiresOn ? <>{d.expiresOn}{d.expired && <span className="badge ml-2" style={{ color: "var(--danger)" }}>Expired</span>}</> : "—" },
+    { head: "Expire On", sort: (d) => d.expiresOn ?? "", cell: (d) => d.expiresOn ? <>{d.expiresOn}{d.expired && <span className="badge ml-2" style={{ color: "var(--danger)" }}>Expired</span>}</> : "—" },
     { head: "Mandatory", cell: (d) => (d.mandatory ? "Yes" : "No") },
     { head: "Read Status", cell: (d) => (
       <span className="flex items-center gap-2">
@@ -59,7 +60,17 @@ export function CompanyDocuments() {
           <span>Reminders due: {due.map((d) => `${d.title}${d.reminderMessage ? ` (${d.reminderMessage})` : ""}`).join("; ")}</span>
         </div>
       )}
-      <DataTable source={list} columns={columns} empty="No documents yet." search={(d) => `${d.title} ${d.type} ${d.issuer}`} />
+      <DataTable controls source={list} columns={columns} empty="No documents yet." search={(d) => `${d.title} ${d.type} ${d.issuer}`}
+        bulk={manage ? (selected, clear) => (
+          <button type="button" className="btn btn-danger" onClick={() => askConfirm({
+            title: "Delete documents", message: `${selected.length} document(s) and their files are removed. This cannot be undone.`, label: "Delete",
+            run: async () => {
+              const done = await act(`${api}/documents/delete`, "POST", { ids: selected.map((d) => d.id) }, "Deleted.");
+              if (done) clear();
+              return done;
+            },
+          })}><Trash2 size={14} />Delete selected</button>
+        ) : undefined} />
       {editing && (
         <FormModal title={editing === "new" ? "Add Document" : "Edit Document"} path={editing === "new" ? `${api}/documents` : `${api}/documents/${editing.id}`}
           method={editing === "new" ? "POST" : "PUT"} defaults={editing === "new" ? undefined : editing} onClose={() => setEditing(null)}

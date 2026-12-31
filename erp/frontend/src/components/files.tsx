@@ -24,6 +24,22 @@ export async function readImage(file: File) {
   return canvas.toDataURL("image/png");
 }
 
+/** The middle square of a picture, at most 512 px wide, as a JPEG. Redrawing also drops the file's metadata. */
+export async function squarePhoto(file: File) {
+  const bitmap = await createImageBitmap(file).catch(() => {
+    throw new Error("Choose a PNG, JPG or WEBP image.");
+  });
+  const side = Math.min(bitmap.width, bitmap.height);
+  const size = Math.min(side, 512);
+  const canvas = Object.assign(document.createElement("canvas"), { width: size, height: size });
+  const context = canvas.getContext("2d")!;
+  // A transparent picture gets a white background rather than a black one.
+  context.fillStyle = "#fff";
+  context.fillRect(0, 0, size, size);
+  context.drawImage(bitmap, (bitmap.width - side) / 2, (bitmap.height - side) / 2, side, side, 0, 0, size, size);
+  return canvas.toDataURL("image/jpeg", 0.9);
+}
+
 const MAX_BYTES = 2 * 1024 * 1024;
 const fileProblem = (file: File) =>
   !/\.(xlsx|csv)$/i.test(file.name) ? "Choose an .xlsx or .csv file." : file.size > MAX_BYTES ? "The file must be at most 2 MB." : "";

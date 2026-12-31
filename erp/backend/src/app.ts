@@ -2,6 +2,7 @@ import cookieParser from "cookie-parser";
 import cors from "cors";
 import express from "express";
 import helmet from "helmet";
+import { invitationsRouter } from "../hr/src/modules/access/invitations.routes";
 import { hrCompaniesRouter } from "../hr/src/modules/companies/companies.routes";
 import { hrRouter } from "../hr/src/routes";
 import { payrollRouter } from "../payroll/src/routes";
@@ -41,6 +42,7 @@ export function createApp() {
   app.use("/api/v1/payroll/companies/:companyId", payrollRouter);
   app.use("/api/v1/hr/companies/:companyId", hrRouter);
   app.use("/api/v1/hr/companies", hrCompaniesRouter);
+  app.use("/api/v1/hr/invitations", invitationsRouter);
   app.use((_req, _res, next) => next(AppError.notFound("Route not found.")));
   app.use(errorHandler);
   return app;

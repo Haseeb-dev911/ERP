@@ -30,3 +30,5 @@
 | 26 | 2026-12-30 | Sign-in lands on a module chooser. An HR company is separate from payroll companies; the payroll API also accepts an HR company from its owner | Owner: each module starts with its own company and no data |
 | 27 | 2026-12-30 | Roles and permission checks return for HR only; invitations come in a later phase. Replaces decision 17 for HR | Owner's choice |
 | 28 | 2026-12-30 | An employee can be added from a name. Seven payroll columns became optional; payroll runs skip incomplete employees and list them | Owner's choice ("name first") |
+| 29 | 2026-12-31 | Public sign-up stays open. A user can belong to many companies with a different role in each (Owner, HR, Manager, Employee); owners invite by email. Invitations, deferred in decision 27, are built | Owner's instruction |
+| 30 | 2026-12-31 | HR rules FastHR could not settle: "Nearest Half" rounds up; termination pro rata counts from the joining date if later; the policy break is taken off the day's total; unused leave carries forward up to the cap and expires ([details](HR_BUSINESS_LOGIC.md)) | Owner's choice |

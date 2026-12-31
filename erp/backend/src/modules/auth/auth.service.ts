@@ -154,6 +154,11 @@ export const authService = {
   },
 
   /** Keeps the current session and ends every other one. */
+  async updateProfile(userId: string, input: { name: string }) {
+    const user = await repo.updateUser(userId, input);
+    return { id: user.id, name: user.name, email: user.email };
+  },
+
   async changePassword(userId: string, input: { currentPassword: string; newPassword: string }, currentRefreshToken?: string) {
     const user = await repo.findById(userId);
     if (!user || !(await verifyPassword(user.passwordHash, input.currentPassword))) throw AppError.badRequest("Current password is incorrect.");

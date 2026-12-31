@@ -1,12 +1,12 @@
 "use client";
-import { Eye, Plus, Trash2 } from "lucide-react";
+import { Eye, Plus, Printer, Trash2 } from "lucide-react";
 import { useSearchParams } from "next/navigation";
 import { useState } from "react";
 import { askConfirm } from "@/components/confirm";
 import { DataTable, Modal, PageHeader, type Column } from "@/components/ui";
 import { useAct, useGet } from "@/lib/query";
-import { Attachments, distinct, Filter, Status, useRemove } from "../components";
-import { title, useCan, useHr, useMeta } from "../lib";
+import { Attachments, distinct, Filter, printDocument, Status, useRemove } from "../components";
+import { arranged, title, useCan, useHr, useMeta } from "../lib";
 import { LeaveForm } from "./leave-form";
 
 export interface Leave {
@@ -87,10 +87,10 @@ export function Leaves() {
     { key: "units", head: "Units Consumed", num: true, cell: (r) => r.units },
     { key: "fromDate", head: "From Date", cell: (r) => r.fromDate },
     { key: "toDate", head: "To Date", cell: (r) => r.toDate },
-    { key: "status", head: "Status", cell: (r) => <Status value={r.status} /> },
+    { key: "status", head: "Status", sort: (r) => r.status, cell: (r) => <Status value={r.status} /> },
     { key: "decidedBy", head: "Approved / Rejected By", cell: (r) => r.decidedByName ?? "—" },
   ];
-  const hidden = new Set(meta.data?.content.leaves);
+  const shown = arranged(meta.data?.content, "leaves", all, (c) => c.key, (c, head) => ({ ...c, head }));
 
   return (
     <>
@@ -105,10 +105,11 @@ export function Leaves() {
         <Filter label="Job Title" value={filter.job} onChange={set("job")} options={distinct(list.data, (r) => r.designationId, (r) => r.jobTitle)} />
         <button className="btn" onClick={() => setFilter({ department: "", team: "", status: "", manager: "", job: "" })}>Reset</button>
       </div>
-      <DataTable source={{ data: rows, error: list.error, isLoading: list.isLoading }} empty="No leave requests." search={(r) => `${r.employee} ${r.code} ${leaveName(r)}`}
-        columns={[...all.filter((c) => !hidden.has(c.key)), { head: "Action", cell: (r) => (
+      <DataTable controls source={{ data: rows, error: list.error, isLoading: list.isLoading }} empty="No leave requests." search={(r) => `${r.employee} ${r.code} ${leaveName(r)}`}
+        columns={[...shown, { head: "Action", cell: (r) => (
           <div className="flex gap-1">
             <button className="btn" aria-label={`View leave of ${r.employee}`} onClick={() => setViewing(r.id)}><Eye size={14} /></button>
+            <button className="btn" aria-label={`Print leave of ${r.employee}`} title="Print" onClick={() => printDocument(api, "leave", { employeeId: r.employeeId, from: r.fromDate, to: r.toDate })}><Printer size={14} /></button>
             {can("leaves.delete") && r.status !== "APPROVED" && (
               <button className="btn btn-danger" aria-label={`Delete leave of ${r.employee}`} onClick={() => remove(`${api}/leaves/${r.id}`, "leave request")}><Trash2 size={14} /></button>
             )}

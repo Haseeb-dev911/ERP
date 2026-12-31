@@ -5,7 +5,7 @@ import { AppError } from "../../../../src/shared/errors";
 import type { Ctx } from "../../../../src/shared/http";
 import { required, text } from "../../../../src/shared/validation";
 import { fullName } from "../../shared/employee";
-import { ALL_PERMISSIONS } from "../../shared/permissions";
+import { PERMISSIONS_OF } from "../../shared/permissions";
 import { ATTENDANCE_MODES, getSettings, LEAVE_CATEGORIES, saveSettings, type Settings } from "../../shared/settings";
 import { addDays, TIME_ZONES, zonedToUtc } from "../../shared/time";
 
@@ -23,13 +23,18 @@ export const settingsSchema = z.strictObject({
     scope: z.enum(["GLOBAL", "EMPLOYEE"]), mode,
     lockDate: z.union([z.iso.date("Use a valid date."), z.literal("")]).nullish().transform((v) => v || null),
   }).optional(),
-  notifications: z.strictObject({ leaveRequest: note, leaveDecision: note, claimRequest: note, claimDecision: note }).optional(),
-  content: z.strictObject({ employees: names, leaves: names, expenses: names, tabs: names }).optional(),
+  notifications: z.strictObject({ leaveRequest: note, leaveDecision: note, claimRequest: note, claimDecision: note, timeRequest: note, timeDecision: note, documentReminder: note }).partial().optional(),
+  content: z.strictObject({
+    employees: names, leaves: names, expenses: names, tabs: names,
+    labels: z.record(z.string().max(80), required(40)).refine((all) => Object.keys(all).length <= 100, "Too many names.").default({}),
+    order: z.strictObject({ employees: names, leaves: names, expenses: names, tabs: names }).partial().default({}),
+  }).optional(),
 });
 export const modesSchema = z.strictObject({ modes: z.array(z.strictObject({ employeeId: z.uuid(), mode })).max(2000) });
+/** Which names are valid depends on the role's dashboard, so that is checked when saving. */
 export const roleSchema = z.strictObject({
   name: required(60),
-  permissions: z.array(z.enum(ALL_PERMISSIONS as [string, ...string[]])).min(1, "Choose at least one permission.").max(ALL_PERMISSIONS.length),
+  permissions: z.array(z.string().max(60)).min(1, "Choose at least one permission.").max(200),
 });
 export const logsQuery = z.object({
   event: text(20).optional(), user: text(120).optional(), search: text(120).optional(),
@@ -80,41 +85,51 @@ export const adminService = {
 
   roles: (ctx: Ctx) =>
     withTenant(ctx.companyId, async (tx) =>
-      (await tx.hrRole.findMany({ where: { companyId: ctx.companyId }, include: { _count: { select: { members: true } } }, orderBy: { name: "asc" } }))
-        .map(({ _count, ...r }) => ({ id: r.id, name: r.name, permissions: r.permissions, users: _count.members }))),
+      (await tx.hrRole.findMany({ where: { companyId: ctx.companyId }, include: { _count: { select: { members: true } } }, orderBy: [{ dashboard: "asc" }, { name: "asc" }] }))
+        .map(({ _count, ...r }) => ({ id: r.id, name: r.name, dashboard: r.dashboard, permissions: r.permissions, users: _count.members }))),
 
   saveRole: (ctx: Ctx, held: ReadonlySet<string>, input: z.output<typeof roleSchema>, id?: string) =>
     withTenant(ctx.companyId, async (tx) => {
-      const data = { name: input.name, nameKey: input.name.toLowerCase(), permissions: [...new Set(input.permissions)] };
-      assertWithin(held, data.permissions);
-      if (id) {
-        const role = await tx.hrRole.findFirst({ where: { companyId: ctx.companyId, id } });
-        if (!role) throw AppError.notFound("Role not found.");
-        assertWithin(held, role.permissions);
-        await tx.hrRole.update({ where: { id }, data });
-      } else await tx.hrRole.create({ data: { ...data, companyId: ctx.companyId } });
-      await audit(tx, ctx, id ? "Updated" : "Created", `role ${input.name}`, `${data.permissions.length} permission(s)`);
+      const role = id ? await tx.hrRole.findFirst({ where: { companyId: ctx.companyId, id } }) : null;
+      if (id && !role) throw AppError.notFound("Role not found.");
+      const dashboard = role?.dashboard ?? "HR";
+      const permissions = [...new Set(input.permissions)];
+      const known = PERMISSIONS_OF[dashboard] as readonly string[];
+      if (permissions.some((p) => !known.includes(p))) {
+        throw AppError.badRequest("Choose permissions from this role's list.", [{ field: "permissions", message: "Unknown permission." }]);
+      }
+      if (dashboard === "HR") {
+        assertWithin(held, permissions);
+        if (role) assertWithin(held, role.permissions);
+        // Changing a role changes what its holders may do, which for HR staff is the owner's decision.
+        if (role && (await tx.hrMember.count({ where: { companyId: ctx.companyId, roleId: role.id, userId: { not: ctx.user.id } } }))) {
+          const { ownerId } = await prisma.company.findUniqueOrThrow({ where: { id: ctx.companyId }, select: { ownerId: true } });
+          if (ownerId !== ctx.user.id) throw AppError.forbidden("Other HR users have this role, so only the owner can change it.");
+        }
+      }
+      // The built-in Manager and Employee roles keep their names.
+      const name = dashboard === "HR" ? input.name : role!.name;
+      const data = { name, nameKey: name.toLowerCase(), permissions };
+      if (role) await tx.hrRole.update({ where: { id: role.id }, data });
+      else await tx.hrRole.create({ data: { ...data, companyId: ctx.companyId } });
+      await audit(tx, ctx, id ? "Updated" : "Created", `role ${name}`, `${permissions.length} permission(s)`);
     }),
 
   removeRole: (ctx: Ctx, held: ReadonlySet<string>, id: string) =>
     withTenant(ctx.companyId, async (tx) => {
-      assertWithin(held, (await tx.hrRole.findFirst({ where: { companyId: ctx.companyId, id } }))?.permissions ?? []);
-      if (await tx.hrMember.count({ where: { companyId: ctx.companyId, roleId: id } })) throw AppError.conflict("Users still have this role.");
-      const deleted = await tx.hrRole.deleteMany({ where: { companyId: ctx.companyId, id } });
-      if (!deleted.count) throw AppError.notFound("Role not found.");
-      await audit(tx, ctx, "Deleted", "role", "Deleted a role");
+      const companyId = ctx.companyId;
+      const role = await tx.hrRole.findFirst({ where: { companyId, id } });
+      if (!role) throw AppError.notFound("Role not found.");
+      if (role.dashboard !== "HR") throw AppError.conflict("The built-in Manager and Employee roles cannot be deleted.");
+      assertWithin(held, role.permissions);
+      if (await tx.hrMember.count({ where: { companyId, roleId: id } })) throw AppError.conflict("Users still have this role.");
+      const waiting = await tx.hrInvitation.findMany({ where: { companyId, acceptedAt: null, revokedAt: null }, select: { access: true } });
+      if (waiting.some((i) => (i.access as { roleId: string }[]).some((g) => g.roleId === id))) {
+        throw AppError.conflict("An invitation that has not been accepted uses this role. Revoke it first.");
+      }
+      await tx.hrRole.delete({ where: { id } });
+      await audit(tx, ctx, "Deleted", `role ${role.name}`, "Deleted a role");
     }),
-
-  /** The owner, and members once invitations exist. */
-  async users(ctx: Ctx) {
-    const company = await prisma.company.findUniqueOrThrow({ where: { id: ctx.companyId }, include: { owner: { select: { id: true, name: true, email: true, mobile: true } } } });
-    const members = await withTenant(ctx.companyId, (tx) => tx.hrMember.findMany({ where: { companyId: ctx.companyId }, include: { role: true } }));
-    const users = new Map((await prisma.user.findMany({ where: { id: { in: members.map((m) => m.userId) } }, select: { id: true, name: true, email: true, mobile: true } })).map((u) => [u.id, u]));
-    return [
-      { ...company.owner, role: "Owner (all permissions)" },
-      ...members.filter((m) => users.has(m.userId)).map((m) => ({ ...users.get(m.userId)!, role: m.role.name })),
-    ];
-  },
 
   logs: (ctx: Ctx, q: z.output<typeof logsQuery>) =>
     withTenant(ctx.companyId, async (tx) => {

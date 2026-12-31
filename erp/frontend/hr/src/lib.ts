@@ -17,15 +17,39 @@ export interface Kind { label: string; fields: FieldSpec[]; columns: string[]; a
 export interface Meta {
   owner: boolean;
   permissions: string[];
-  permissionGroups: { key: string; label: string; permissions: [string, string][] }[];
+  /** Per dashboard: group heading, then permission to label. */
+  permissionGroups: Record<"HR" | "MANAGER" | "EMPLOYEE", Record<string, Record<string, string>>>;
   lists: { key: string; label: string; system: boolean }[];
   fields: Record<string, FieldSpec[]>;
   kinds: Record<string, Kind>;
   leaveTypes: string[];
   timeZone: string;
-  content: { employees: string[]; leaves: string[]; expenses: string[]; tabs: string[] };
+  content: Content;
+}
+export type ContentList = "employees" | "leaves" | "expenses" | "tabs";
+/** The four lists are what is hidden; own names are keyed "list.item". */
+export type Content = Record<ContentList, string[]> & { labels?: Record<string, string>; order?: Partial<Record<ContentList, string[]>> };
+
+/**
+ * A list's columns or tabs as Content Settings arranged them. Only the ones it offers move, among
+ * the places they already take, so fixed columns stay where they are.
+ */
+export function arranged<T>(content: Content | undefined, list: ContentList, items: T[], keyOf: (item: T) => string, named: (item: T, label: string) => T): T[] {
+  if (!content) return items;
+  const order = content.order?.[list] ?? [];
+  const moving = items.filter((item) => order.includes(keyOf(item))).sort((a, b) => order.indexOf(keyOf(a)) - order.indexOf(keyOf(b)));
+  let next = 0;
+  return items
+    .map((item) => (order.includes(keyOf(item)) ? moving[next++]! : item))
+    .filter((item) => !content[list].includes(keyOf(item)))
+    .map((item) => {
+      const label = content.labels?.[`${list}.${keyOf(item)}`];
+      return label ? named(item, label) : item;
+    });
 }
 export interface Named { id: string; name: string; active?: boolean }
+/** A company the signed-in person owns or was invited to. */
+export interface HrCompany extends Named { role: "Owner" | "HR" | "Manager" | "Employee"; dashboards: ("HR" | "MANAGER" | "EMPLOYEE")[] }
 export interface Options {
   employees: { id: string; code: string; name: string; active: boolean; expenseApproverId: string | null }[];
   lists: Record<string, Named[]>;
@@ -34,7 +58,7 @@ export interface Options {
   expenseTypes: (Named & { tags: Named[] })[];
 }
 
-export const useMeta = () => useGet<Meta>(`${useHr().api}/meta`);
+export const useMeta = (enabled = true) => useGet<Meta>(`${useHr().api}/meta`, enabled);
 export const useOptions = () => useGet<Options>(`${useHr().api}/options`);
 
 /** Whether the user may do something. Only hides controls: the server checks every request. */

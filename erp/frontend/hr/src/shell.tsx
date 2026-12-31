@@ -11,7 +11,8 @@ import { PageLink, Progress } from "@/components/page-link";
 import { ThemeToggle } from "@/components/theme";
 import { useGet } from "@/lib/query";
 import { AccountMenu } from "@payroll/shell/account-menu";
-import { useHr, useMeta, type Named } from "./lib";
+import { useHr, useMeta, type HrCompany } from "./lib";
+import { NotificationBell } from "./notifications";
 
 type Item = [path: string, label: string, icon: typeof Users, permission?: string];
 
@@ -52,11 +53,14 @@ const Fetching = () => (useIsFetching() > 0 ? <Progress /> : null);
 export function HrShell({ children }: { children: ReactNode }) {
   const { companyId, page } = useHr();
   const path = usePathname();
-  const companies = useGet<Named[]>("/hr/companies");
-  const meta = useMeta();
+  const companies = useGet<HrCompany[]>("/hr/companies");
   const company = companies.data?.find((c) => c.id === companyId);
+  // Asked only of HR staff: the server refuses anyone else.
+  const meta = useMeta(!!company?.dashboards.includes("HR"));
   const [open, setOpen] = useState(false);
   useEffect(() => setOpen(false), [path]);
+  // Only the HR dashboard has screens so far.
+  const waiting = company && !company.dashboards.includes("HR");
 
   const allowed = (group: string, [, , , permission]: Item) =>
     group === "Payroll" ? !!meta.data?.owner : !permission || !!meta.data?.permissions.includes(permission);
@@ -77,7 +81,7 @@ export function HrShell({ children }: { children: ReactNode }) {
           </span>
         </PageLink>
         <nav className="min-h-0 flex-1 overflow-y-auto">
-          {NAV.map(([group, items], g) => {
+          {!waiting && NAV.map(([group, items], g) => {
             const visible = items.filter((item) => allowed(group, item));
             if (!visible.length) return null;
             return (
@@ -100,16 +104,24 @@ export function HrShell({ children }: { children: ReactNode }) {
       </aside>
 
       <div className="min-w-0 flex-1">
-        <header className="no-print sticky top-0 z-[5] flex items-center gap-2 border-b px-4 py-3 backdrop-blur md:px-8"
+        <header className="no-print sticky top-0 z-5 flex items-center gap-2 border-b px-4 py-3 backdrop-blur md:px-8"
           style={{ borderColor: "var(--line)", background: "color-mix(in srgb, var(--bg) 82%, transparent)" }}>
-          <button className="btn !px-2.5 md:hidden" onClick={() => setOpen(true)} aria-label="Open menu"><Menu size={15} /></button>
+          <button className="btn px-2.5! md:hidden" onClick={() => setOpen(true)} aria-label="Open menu"><Menu size={15} /></button>
           <PageLink href="/" className="btn muted">All modules</PageLink>
           <span className="flex-1" />
+          {company && <NotificationBell />}
           <ThemeToggle />
           <AccountMenu />
         </header>
-        <main key={path} className="enter mx-auto max-w-[1400px] p-4 md:p-8">
+        <main key={path} className="enter mx-auto max-w-350 p-4 md:p-8">
           {companies.data && !company ? <p className="card p-6">Company not found. <PageLink className="link" href="/hr">Choose a company</PageLink></p>
+            : waiting ? (
+              <div className="card space-y-2 p-6">
+                <h1 className="text-xl font-bold">{company.role} access to {company.name}</h1>
+                <p>Your access is active. The {company.dashboards.map((d) => (d === "MANAGER" ? "Manager" : "Employee")).join(" and ")} screens are not built yet, so there is nothing to open here for now.</p>
+                <PageLink className="btn" href="/hr">Back to companies</PageLink>
+              </div>
+            )
             : meta.error ? <p className="card p-6 error" role="alert">{meta.error.message}</p> : children}
         </main>
       </div>

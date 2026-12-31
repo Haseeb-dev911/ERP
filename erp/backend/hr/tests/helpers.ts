@@ -1,3 +1,5 @@
+import { inflateSync } from "node:zlib";
+import type { Test } from "supertest";
 import type request from "supertest";
 import { cleanUp as cleanUpPayroll, client, login, mailedToken, newEmail, PASSWORD, prisma, start, users } from "../../payroll/tests/helpers";
 import { addDays, today, weekStart } from "../src/shared/time";
@@ -24,6 +26,27 @@ export async function newUser() {
   await supertest(app).post("/api/v1/auth/signup").send({ name: "Test HR", email, password: PASSWORD }).expect(201);
   await supertest(app).post("/api/v1/auth/verify-email").send({ token: mailedToken(email) }).expect(200);
   return { email, ...(await login(email)) };
+}
+
+/** Someone without an account or a session, as they arrive from an emailed link. */
+export async function visitor() {
+  const { app } = await import("../../payroll/tests/helpers");
+  const { default: supertest } = await import("supertest");
+  const agent = supertest.agent(app);
+  const csrf = (await agent.get("/api/v1/auth/csrf").expect(200)).body.data.csrfToken as string;
+  return { agent, csrf };
+}
+
+/** A call to the invitation endpoints, signed in or not. */
+export const invitation = (who: { agent: ReturnType<typeof request.agent>; csrf: string }, action: "preview" | "accept", body: object) =>
+  who.agent.post(`/api/v1/hr/invitations/${action}`).set("x-csrf-token", who.csrf).send(body);
+
+/** Invites an existing employee, accepts as them and signs in: their own client. */
+export async function giveAccess(c: ReturnType<typeof hrClient>, employeeId: string, dashboard: "EMPLOYEE" | "MANAGER", email = newEmail()) {
+  await c.post("/invitations", { email, employeeId, access: [{ dashboard }] }).expect(201);
+  await invitation(await visitor(), "accept", { companyId: c.companyId, token: mailedToken(email), name: "Invited Person", password: PASSWORD }).expect(200);
+  const session = await login(email);
+  return { ...hrClient(session.agent, session.csrf, c.companyId), employeeId, email };
 }
 
 /** A new user with an HR company, plus the payroll client for the same company. */
@@ -82,10 +105,31 @@ export async function cleanUp() {
   for (const model of [
     prisma.hrDocumentRead, prisma.hrDocument, prisma.hrFile, prisma.hrKudos, prisma.hrExpense, prisma.hrExpenseClaim, prisma.hrExpenseTag,
     prisma.hrExpenseType, prisma.hrLeave, prisma.hrLeaveAdjustment, prisma.hrToil, prisma.hrOvertime, prisma.hrAttendance, prisma.hrRecord,
-    prisma.hrApprover, prisma.hrEmployee, prisma.hrHoliday, prisma.hrListValue, prisma.hrWorkPolicy, prisma.hrLeavePolicy, prisma.hrLeavePeriod,
+    prisma.hrInvitation, prisma.hrManagerScope, prisma.hrApprover, prisma.hrEmployee, prisma.hrHoliday, prisma.hrListValue, prisma.hrWorkPolicy, prisma.hrLeavePolicy, prisma.hrLeavePeriod,
     prisma.hrLocation, prisma.hrSettings, prisma.hrDashboardLayout, prisma.hrMember, prisma.hrRole,
   ]) {
     await (model as typeof prisma.hrMember).deleteMany({ where });
   }
   await cleanUpPayroll();
+}
+
+export const binary = (request: Test) => request.buffer(true).parse((res, done) => {
+  const chunks: Buffer[] = [];
+  res.on("data", (c: Buffer) => chunks.push(c));
+  res.on("end", () => done(null, Buffer.concat(chunks)));
+});
+
+/** The words drawn in a PDF: pdfkit writes them as hex strings inside compressed streams. */
+export function textOf(pdf: Buffer) {
+  let out = "";
+  for (let at = pdf.indexOf("stream\n"); at >= 0; at = pdf.indexOf("stream\n", at + 7)) {
+    const end = pdf.indexOf("\nendstream", at);
+    try {
+      const drawn = inflateSync(pdf.subarray(at + 7, end)).toString("latin1");
+      out += [...drawn.matchAll(/\[(.*?)\] TJ/g)].map((m) => [...m[1]!.matchAll(/<([0-9a-f]*)>/g)].map((h) => Buffer.from(h[1]!, "hex").toString("latin1")).join("")).join("\n") + "\n";
+    } catch {
+      // A picture or another stream that is not text.
+    }
+  }
+  return out;
 }

@@ -1,13 +1,13 @@
 "use client";
 import clsx from "clsx";
-import { Download, Paperclip, Trash2 } from "lucide-react";
-import { useState, type ReactNode } from "react";
+import { Download, MoreVertical, Paperclip, Trash2 } from "lucide-react";
+import { useId, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { toast } from "sonner";
 import { useQueryClient } from "@tanstack/react-query";
 import { askConfirm } from "@/components/confirm";
 import { readDataUrl } from "@/components/files";
 import { DownloadButton, Modal, Pending } from "@/components/ui";
-import { api } from "@/lib/api";
+import { api, apiFile } from "@/lib/api";
 import { errorText, invalidateAfter, useAct, useGet } from "@/lib/query";
 import { title, useHr, type Choice } from "./lib";
 
@@ -81,6 +81,60 @@ export function CheckList({ label, options, value, onChange, error }: { label: s
     </fieldset>
   );
 }
+
+/** A three-dot menu. It opens in the browser's top layer, so a scrolling table cannot clip it. */
+export function RowMenu({ label, items, children, className = "btn !px-2", style }: {
+  label: string; items: { label: string; icon: ReactNode; danger?: boolean; run: () => void }[];
+  /** What the button shows instead of the three dots. */
+  children?: ReactNode; className?: string; style?: CSSProperties;
+}) {
+  const id = useId();
+  const menu = useRef<HTMLDivElement>(null);
+  return (
+    <>
+      <button type="button" className={className} style={style} aria-label={label} aria-haspopup="menu" popoverTarget={id}
+        onClick={(e) => {
+          const at = e.currentTarget.getBoundingClientRect();
+          // Upwards when there is no room below.
+          const below = window.innerHeight - at.bottom > 40 * items.length + 24;
+          Object.assign(menu.current!.style, {
+            top: below ? `${at.bottom + 4}px` : "auto", bottom: below ? "auto" : `${window.innerHeight - at.top + 4}px`,
+            right: `${window.innerWidth - at.right}px`,
+          });
+        }}>
+        {children ?? <MoreVertical size={14} />}
+      </button>
+      <div id={id} ref={menu} popover="auto" role="menu" className="card min-w-44 p-1" style={{ position: "fixed", inset: "auto", margin: 0 }}>
+        {items.map((item) => (
+          <button key={item.label} type="button" role="menuitem" className={clsx("btn w-full !justify-start !border-0", item.danger && "btn-danger")}
+            onClick={() => { menu.current!.hidePopover(); item.run(); }}>{item.icon}{item.label}</button>
+        ))}
+      </div>
+    </>
+  );
+}
+
+/**
+ * Opens a file the server makes in a new tab, ready to print. The tab is opened at once, while the
+ * click still allows it, and filled when the file arrives.
+ */
+export async function openFile(load: () => Promise<Blob>) {
+  const tab = window.open("", "_blank");
+  if (tab) tab.opener = null;
+  try {
+    const url = URL.createObjectURL(await load());
+    if (tab) tab.location.href = url;
+    else window.location.assign(url);
+    setTimeout(() => URL.revokeObjectURL(url), 60_000);
+  } catch (err) {
+    tab?.close();
+    throw err;
+  }
+}
+
+/** A printed document of one record, from the server's template. */
+export const printDocument = (api: string, document: "employee" | "leave" | "equipment" | "overtime" | "toil" | "claim", query: Record<string, string>) =>
+  void openFile(() => apiFile(`${api}/print/${document}?${new URLSearchParams(query)}`)).catch((err) => toast.error(errorText(err)));
 
 /** A delete that asks first. */
 export function useRemove() {

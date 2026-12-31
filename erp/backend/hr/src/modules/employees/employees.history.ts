@@ -1,6 +1,7 @@
 import type { Tx } from "../../../../src/database/prisma";
 import { AppError } from "../../../../src/shared/errors";
 import { removeFiles } from "../../shared/files";
+import { PHOTO } from "../../shared/photo";
 
 /** HR records that must survive: an employee with any of these is terminated, not deleted. */
 export async function hrHistory(tx: Tx, companyId: string, employeeId: string) {
@@ -20,6 +21,7 @@ export async function hrHistory(tx: Tx, companyId: string, employeeId: string) {
 export async function clearRecords(tx: Tx, companyId: string, employeeId: string) {
   const records = (await tx.hrRecord.findMany({ where: { companyId, employeeId }, select: { id: true } })).map((r) => r.id);
   await removeFiles(tx, companyId, "record", { in: records });
+  await removeFiles(tx, companyId, PHOTO, employeeId);
   for (const kind of ["deliverable", "objective"]) await tx.hrRecord.deleteMany({ where: { companyId, employeeId, kind } });
 }
 

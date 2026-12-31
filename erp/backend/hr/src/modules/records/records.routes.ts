@@ -20,18 +20,20 @@ function authorise(req: Request, write: boolean) {
   return { kind, employeeId: idParam(req, "employeeId") };
 }
 
+const seesMoney = (req: Request) => req.permissions!.has("salary.view");
+
 export const recordsRouter = Router({ mergeParams: true });
 recordsRouter.get("/:kind", handle(async (req, res) => {
   const { kind, employeeId } = authorise(req, false);
-  send(res, await service.list(req.ctx!, employeeId, kind));
+  send(res, await service.list(req.ctx!, employeeId, kind, seesMoney(req)));
 }));
 recordsRouter.post("/:kind", handle(async (req, res) => {
   const { kind, employeeId } = authorise(req, true);
-  send(res, await service.create(req.ctx!, employeeId, kind, req.body), "Saved.", 201);
+  send(res, await service.create(req.ctx!, employeeId, kind, req.body, seesMoney(req)), "Saved.", 201);
 }));
 recordsRouter.put("/:kind/:id", handle(async (req, res) => {
   const { kind, employeeId } = authorise(req, true);
-  send(res, await service.update(req.ctx!, employeeId, kind, idParam(req), req.body), "Saved.");
+  send(res, await service.update(req.ctx!, employeeId, kind, idParam(req), req.body, seesMoney(req)), "Saved.");
 }));
 recordsRouter.delete("/:kind/:id", handle(async (req, res) => {
   const { kind, employeeId } = authorise(req, true);

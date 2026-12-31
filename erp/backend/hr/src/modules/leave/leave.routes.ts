@@ -2,13 +2,17 @@ import { Router } from "express";
 import { z } from "zod";
 import { handle, idParam, parse, send } from "../../../../src/shared/http";
 import { can } from "../../shared/context";
+import { calculatorService as calculator } from "./balance.service";
 import { leaveService as service } from "./leave.service";
-import { adjustmentSchema, bulkLeaveSchema, leaveSchema } from "./leave.validation";
+import { adjustmentSchema, bulkLeaveSchema, calculationSchema, leaveSchema, postCalculationSchema } from "./leave.validation";
 
 export const leaveRouter = Router({ mergeParams: true });
 const query = z.object({ employeeId: z.uuid().optional(), periodId: z.uuid().optional() });
 
-leaveRouter.get("/leaves", can("leaves.view"), handle(async (req, res) => send(res, await service.list(req.ctx!, parse(query, req.query).employeeId))));
+leaveRouter.get("/leaves", can("leaves.view"), handle(async (req, res) => {
+  const { employeeId } = parse(query, req.query);
+  send(res, await service.list(req.ctx!, employeeId ? [employeeId] : undefined));
+}));
 leaveRouter.post("/leaves/preview", can("leaves.add"), handle(async (req, res) => {
   const preview = await service.preview(req.ctx!, parse(leaveSchema, req.body));
   // Who else is away is part of the leave list.
@@ -28,5 +32,10 @@ leaveRouter.get("/employees/:employeeId/leave", can("leaves.view"), handle(async
   send(res, await service.summary(req.ctx!, idParam(req, "employeeId"), parse(query, req.query).periodId))));
 leaveRouter.post("/employees/:employeeId/adjustments", can("leaves.add"), handle(async (req, res) =>
   send(res, await service.adjust(req.ctx!, idParam(req, "employeeId"), parse(adjustmentSchema, req.body)), "Adjustment posted.", 201)));
+// Calculate shows the figures; only Post records them.
+leaveRouter.post("/employees/:employeeId/adjustments/calculate", can("leaves.add"), handle(async (req, res) =>
+  send(res, await calculator.calculate(req.ctx!, idParam(req, "employeeId"), parse(calculationSchema, req.body)))));
+leaveRouter.post("/employees/:employeeId/adjustments/post", can("leaves.add"), handle(async (req, res) =>
+  send(res, await calculator.post(req.ctx!, idParam(req, "employeeId"), parse(postCalculationSchema, req.body)), "Adjustment posted.", 201)));
 leaveRouter.delete("/employees/:employeeId/adjustments/:id", can("leaves.add"), handle(async (req, res) =>
   send(res, await service.removeAdjustment(req.ctx!, idParam(req, "employeeId"), idParam(req)), "Deleted.")));

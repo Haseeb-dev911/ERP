@@ -29,6 +29,23 @@ enum HrLeaveCategory {
   TOIL
 }
 
+/// Entries other than MANUAL are calculated, and exist once per employee, period and leave type
+/// (a partial unique index in the migration).
+enum HrAdjustmentKind {
+  MANUAL
+  JOINING
+  TERMINATION
+  SWAP
+  CARRY_FORWARD
+}
+
+/// The three views of an HR company. A user may hold any of them, each with its own role.
+enum HrDashboard {
+  HR
+  MANAGER
+  EMPLOYEE
+}
+
 /// One row of a predefined list (team, group, calendar, ...). Departments and job titles are the payroll tables.
 model HrListValue {
   id        String  @id @default(uuid()) @db.Uuid
@@ -45,6 +62,8 @@ model HrListValue {
   locationOf HrEmployee[] @relation("workLocation")
   calendarOf HrEmployee[] @relation("calendar")
   holidays   HrHoliday[]
+  teamScopes  HrManagerScope[] @relation("scopeTeam")
+  groupScopes HrManagerScope[] @relation("scopeGroup")
 
   @@unique([companyId, id])
   @@unique([companyId, list, nameKey])
@@ -77,7 +96,7 @@ model HrEmployee {
   calendarId           String?   @db.Uuid
   publicHolidayAllowed Boolean   @default(true)
   attendanceMode       String?
-  /// Set when the employee is given a login (next phase).
+  /// The login this employee uses, once an invitation is accepted.
   userId               String?   @db.Uuid
 
   employee     Employee       @relation(fields: [companyId, employeeId], references: [companyId, id], onDelete: Cascade, onUpdate: NoAction)
@@ -91,6 +110,7 @@ model HrEmployee {
   sickPolicy   HrLeavePolicy? @relation("sick", fields: [companyId, sickPolicyId], references: [companyId, id], onDelete: NoAction, onUpdate: NoAction)
 
   @@id([companyId, employeeId])
+  @@unique([companyId, userId])
   @@map("hr_employees")
 }
 
@@ -264,6 +284,11 @@ model HrLeaveAdjustment {
   reason        String?
   createdByName String
   createdAt     DateTime        @default(now()) @db.Timestamptz
+  kind          HrAdjustmentKind @default(MANUAL)
+  /// What was available just before this was posted.
+  balanceBefore Decimal?        @db.Decimal(7, 2)
+  /// Carried days not used by this date lapse.
+  expiresOn     DateTime?       @db.Date
   employee      Employee        @relation(fields: [companyId, employeeId], references: [companyId, id], onDelete: Cascade, onUpdate: NoAction)
   period        HrLeavePeriod   @relation(fields: [companyId, periodId], references: [companyId, id], onDelete: NoAction, onUpdate: NoAction)
 
@@ -345,6 +370,8 @@ model HrLocation {
   radius      Int
   latitude    Decimal @db.Decimal(9, 6)
   longitude   Decimal @db.Decimal(9, 6)
+  /// Who clocks in here; empty means everyone.
+  employeeIds String[] @default([]) @db.Uuid
 
   @@unique([companyId, nameKey])
   @@map("hr_locations")
@@ -489,29 +516,108 @@ model HrDashboardLayout {
   @@map("hr_dashboard_layouts")
 }
 
+/// HR has as many roles as wanted; Manager and Employee have one built-in role each.
 model HrRole {
-  id          String     @id @default(uuid()) @db.Uuid
-  companyId   String     @db.Uuid
+  id          String      @id @default(uuid()) @db.Uuid
+  companyId   String      @db.Uuid
   name        String
   nameKey     String
+  dashboard   HrDashboard @default(HR)
   permissions String[]
   members     HrMember[]
 
   @@unique([companyId, id])
-  @@unique([companyId, nameKey])
+  @@unique([companyId, dashboard, nameKey])
+  @@unique([companyId, id, dashboard])
   @@map("hr_roles")
 }
 
-/// A user other than the owner who may open this HR company. Filled by invitations (next phase).
+/// One dashboard a user other than the owner may open, with the role held on it.
 model HrMember {
-  id        String   @id @default(uuid()) @db.Uuid
-  companyId String   @db.Uuid
-  userId    String   @db.Uuid
-  roleId    String   @db.Uuid
-  createdAt DateTime @default(now()) @db.Timestamptz
-  role      HrRole   @relation(fields: [companyId, roleId], references: [companyId, id], onDelete: NoAction, onUpdate: NoAction)
+  id        String      @id @default(uuid()) @db.Uuid
+  companyId String      @db.Uuid
+  userId    String      @db.Uuid
+  roleId    String      @db.Uuid
+  dashboard HrDashboard @default(HR)
+  createdAt DateTime    @default(now()) @db.Timestamptz
+  role      HrRole      @relation(fields: [companyId, roleId, dashboard], references: [companyId, id, dashboard], onDelete: NoAction, onUpdate: NoAction)
 
-  @@unique([companyId, userId])
+  @@unique([companyId, userId, dashboard])
   @@index([userId])
   @@map("hr_members")
+}
+
+/// An emailed offer of dashboards. Only the hash of its single-use token is stored.
+model HrInvitation {
+  id               String    @id @default(uuid()) @db.Uuid
+  companyId        String    @db.Uuid
+  email            String
+  employeeId       String?   @db.Uuid
+  /// [{ dashboard, roleId }]
+  access           Json
+  tokenHash        String    @unique
+  expiresAt        DateTime  @db.Timestamptz
+  sentAt           DateTime  @default(now()) @db.Timestamptz
+  sendCount        Int       @default(1)
+  acceptedAt       DateTime? @db.Timestamptz
+  acceptedByUserId String?   @db.Uuid
+  revokedAt        DateTime? @db.Timestamptz
+  createdByUserId  String    @db.Uuid
+  createdByName    String
+  createdAt        DateTime  @default(now()) @db.Timestamptz
+  employee         Employee? @relation(fields: [companyId, employeeId], references: [companyId, id], onDelete: Cascade, onUpdate: NoAction)
+
+  @@index([companyId, createdAt])
+  @@map("hr_invitations")
+}
+
+/// An employee, team or group a manager looks after. Exactly one of the three is set.
+model HrManagerScope {
+  id         String       @id @default(uuid()) @db.Uuid
+  companyId  String       @db.Uuid
+  managerId  String       @db.Uuid
+  employeeId String?      @db.Uuid
+  teamId     String?      @db.Uuid
+  groupId    String?      @db.Uuid
+  manager    Employee     @relation("scopeOf", fields: [companyId, managerId], references: [companyId, id], onDelete: Cascade, onUpdate: NoAction)
+  employee   Employee?    @relation("scopeMember", fields: [companyId, employeeId], references: [companyId, id], onDelete: Cascade, onUpdate: NoAction)
+  team       HrListValue? @relation("scopeTeam", fields: [companyId, teamId], references: [companyId, id], onDelete: NoAction, onUpdate: NoAction)
+  group      HrListValue? @relation("scopeGroup", fields: [companyId, groupId], references: [companyId, id], onDelete: NoAction, onUpdate: NoAction)
+
+  @@unique([companyId, managerId, employeeId])
+  @@unique([companyId, managerId, teamId])
+  @@unique([companyId, managerId, groupId])
+  @@map("hr_manager_scopes")
+}
+
+/// One in-app notification for one user. `dedupeKey` names the event, so it is told once.
+model HrNotification {
+  id        String    @id @default(uuid()) @db.Uuid
+  companyId String    @db.Uuid
+  userId    String    @db.Uuid
+  kind      String
+  title     String
+  body      String
+  dedupeKey String
+  readAt    DateTime? @db.Timestamptz
+  createdAt DateTime  @default(now()) @db.Timestamptz
+
+  @@unique([companyId, userId, dedupeKey])
+  @@index([companyId, userId, createdAt])
+  @@map("hr_notifications")
+}
+
+/// A layout for one of the six HR print documents.
+model HrPrintTemplate {
+  id        String   @id @default(uuid()) @db.Uuid
+  companyId String   @db.Uuid
+  document  String
+  name      String
+  settings  Json
+  isDefault Boolean  @default(false)
+  active    Boolean  @default(true)
+  createdAt DateTime @default(now()) @db.Timestamptz
+
+  @@unique([companyId, document, name])
+  @@map("hr_print_templates")
 }

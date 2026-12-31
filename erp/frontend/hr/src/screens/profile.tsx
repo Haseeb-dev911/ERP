@@ -1,18 +1,20 @@
 "use client";
-import { Pencil, Printer } from "lucide-react";
+import { KeyRound, Pencil, Printer } from "lucide-react";
 import { useParams } from "next/navigation";
 import { useState } from "react";
 import { FormModal } from "@/components/form";
 import { PageLink } from "@/components/page-link";
 import { Modal, Pending } from "@/components/ui";
 import { useAct, useGet } from "@/lib/query";
-import { CheckList, Panel, Status } from "../components";
-import { display, employeeChoices, fieldDefs, useCan, useHr, useMeta, useOptions, type FieldSpec } from "../lib";
+import { CheckList, Panel, printDocument, RowMenu, Status } from "../components";
+import { arranged, display, employeeChoices, fieldDefs, useCan, useHr, useMeta, useOptions, type FieldSpec } from "../lib";
+import { OnlineAccess } from "./online-access";
 import { LeaveTab } from "./profile-leave";
+import { ProfilePhoto } from "./profile-photo";
 import { RecordTab } from "./records";
 
 interface Profile {
-  id: string; code: string; name: string; department: string; jobTitle: string; status: string; online: boolean; payrollMissing: string[];
+  id: string; code: string; name: string; department: string; jobTitle: string; status: string; online: boolean; payrollMissing: string[]; photoId: string | null;
   personal: Record<string, unknown>; employment: Record<string, unknown>; policy: Record<string, unknown>;
   leaveApproverIds: string[]; expenseApproverIds: string[];
 }
@@ -164,23 +166,32 @@ export function EmployeeProfile() {
   const meta = useMeta();
   const profile = useGet<Profile>(`${api}/employees/${employeeId}`);
   const [tab, setTab] = useState("personal");
+  const [access, setAccess] = useState(false);
   if (!profile.data || !meta.data) return <Pending error={profile.error ?? meta.error} />;
   const data = profile.data;
-  const hidden = new Set(meta.data.content.tabs);
-  const tabs = TABS.filter(([key, , permission]) => can(permission) && !hidden.has(key));
+  const tabs = arranged(meta.data.content, "tabs", TABS.filter(([, , permission]) => can(permission)), ([key]) => key, ([key, , permission], label): (typeof TABS)[number] => [key, label, permission]);
   const direct = tabs.slice(0, 6);
   const more = tabs.slice(6);
 
   return (
     <div className="printable">
       <header className="card mb-4 flex flex-wrap items-center gap-4 p-4" style={{ background: "var(--accent)", color: "var(--accent-ink)" }}>
-        <span className="grid size-14 place-items-center rounded-full text-xl font-bold" style={{ background: "var(--accent-ink)", color: "var(--accent)" }}>{data.name.charAt(0).toUpperCase()}</span>
+        <ProfilePhoto employeeId={data.id} name={data.name} photoId={data.photoId} />
         <div className="min-w-0 flex-1">
           <h1 className="truncate text-xl font-bold">{data.name}</h1>
           <p>{data.code} · {data.department || "No department"} · {data.jobTitle || "No job title"}</p>
         </div>
         <span className="rounded-full px-1" style={{ background: "var(--surface)" }}><Status value={data.status} /></span>
-        <button className="btn no-print" style={{ color: "var(--ink)" }} onClick={() => window.print()}><Printer size={14} />Print</button>
+        {can("roles.manage") && <button className="btn no-print" style={{ color: "var(--ink)" }} onClick={() => setAccess(true)}><KeyRound size={14} />Online Access</button>}
+        {access && <OnlineAccess employeeId={data.id} name={data.name} onClose={() => setAccess(false)} />}
+        <span className="no-print">
+          <RowMenu label="Print" className="btn" style={{ color: "var(--ink)" }} items={[
+            { label: "This page", icon: <Printer size={14} />, run: () => window.print() },
+            ...([["employee", "Employee record", can("employees.view") && can("leaves.view")], ["leave", "Leave record", can("leaves.view")], ["equipment", "Equipment", can("profile.view")]] as const)
+              .filter(([, , allowed]) => allowed)
+              .map(([document, label]) => ({ label, icon: <Printer size={14} />, run: () => printDocument(api, document, { employeeId: data.id }) })),
+          ]}><Printer size={14} />Print</RowMenu>
+        </span>
         <PageLink className="btn no-print" style={{ color: "var(--ink)" }} href={`${page}/employees`}>All employees</PageLink>
       </header>
       {data.payrollMissing.length > 0 && (
@@ -201,7 +212,7 @@ export function EmployeeProfile() {
           </select>
         )}
       </div>
-      <h2 className="mb-3 text-base font-semibold">{TABS.find(([key]) => key === tab)?.[1]}</h2>
+      <h2 className="mb-3 text-base font-semibold">{tabs.find(([key]) => key === tab)?.[1]}</h2>
       <div key={tab}>
         {tab === "personal" ? <Personal profile={data} />
           : tab === "employment" ? <Employment profile={data} />

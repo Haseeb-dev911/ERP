@@ -10,7 +10,7 @@ import { compact, schemaFrom } from "../../shared/fields";
 import { removeFiles } from "../../shared/files";
 import { utcDate } from "../../shared/time";
 import { assertChoices } from "../employees/employees.service";
-import { KINDS, type KindDef } from "./records.kinds";
+import { KINDS, moneyKeys, type KindDef } from "./records.kinds";
 
 export function kindOf(kind: string): KindDef {
   if (!Object.hasOwn(KINDS, kind)) throw AppError.notFound("Unknown record type.");
@@ -19,6 +19,9 @@ export function kindOf(kind: string): KindDef {
 
 const fieldError = (field: string, message: string) => AppError.badRequest(message, [{ field, message }]);
 type Data = Record<string, string | boolean | undefined>;
+
+const noMoney = () => AppError.forbidden("Salary and cost figures need the salary permission.");
+const entered = (body: unknown, keys: string[]) => keys.some((key) => !!(body as Data | undefined)?.[key]);
 
 const SWAP_COLUMN = { ANNUAL: "annualPolicyId", CASUAL: "casualPolicyId", SICK: "sickPolicyId" } as const;
 
@@ -89,9 +92,9 @@ async function apply(tx: Tx, companyId: string, employeeId: string, kind: string
 }
 
 export const recordsService = {
-  list: (ctx: Ctx, employeeId: string, kind: string) =>
+  list: (ctx: Ctx, employeeId: string, kind: string, money: boolean) =>
     withTenant(ctx.companyId, async (tx) => {
-      kindOf(kind);
+      const hidden = money ? [] : moneyKeys(kind, kindOf(kind));
       await requireEmployee(tx, ctx.companyId, employeeId);
       const rows = await tx.hrRecord.findMany({ where: { companyId: ctx.companyId, employeeId, kind }, orderBy: { createdAt: "desc" } });
       const files = await tx.hrFile.findMany({
@@ -99,14 +102,15 @@ export const recordsService = {
         select: { id: true, ownerId: true, name: true, size: true },
       });
       return rows.map((r) => ({
-        ...(r.data as Data), id: r.id, parentId: r.parentId, createdAt: r.createdAt, createdByName: r.createdByName,
+        ...Object.fromEntries(Object.entries(r.data as Data).filter(([key]) => !hidden.includes(key))), id: r.id, parentId: r.parentId, createdAt: r.createdAt, createdByName: r.createdByName,
         files: files.filter((f) => f.ownerId === r.id),
       }));
     }),
 
-  create: (ctx: Ctx, employeeId: string, kind: string, body: unknown) =>
+  create: (ctx: Ctx, employeeId: string, kind: string, body: unknown, money: boolean) =>
     withTenant(ctx.companyId, async (tx) => {
       const def = kindOf(kind);
+      if (!money && (entered(body, moneyKeys(kind, def)) || def.fields.some((f) => f.type === "money" && f.required))) throw noMoney();
       const employee = await lockEmployee(tx, ctx.companyId, employeeId);
       const { parentId, data } = await validate(tx, ctx.companyId, employeeId, kind, def, body);
       if (kind === "bank") {
@@ -123,14 +127,21 @@ export const recordsService = {
       return { id: row.id };
     }),
 
-  update: (ctx: Ctx, employeeId: string, kind: string, id: string, body: unknown) =>
+  update: (ctx: Ctx, employeeId: string, kind: string, id: string, body: unknown, money: boolean) =>
     withTenant(ctx.companyId, async (tx) => {
       const def = kindOf(kind);
       if (def.immutable) throw AppError.conflict("This record cannot be edited.");
       const employee = await lockEmployee(tx, ctx.companyId, employeeId);
       const existing = await tx.hrRecord.findFirst({ where: { companyId: ctx.companyId, employeeId, kind, id } });
       if (!existing) throw AppError.notFound();
-      const { parentId, data } = await validate(tx, ctx.companyId, employeeId, kind, def, body);
+      let input = body;
+      if (!money) {
+        if (entered(body, moneyKeys(kind, def))) throw noMoney();
+        // What they cannot see is left as it was.
+        const kept = def.fields.filter((f) => f.type === "money").map((f) => [f.name, (existing.data as Data)[f.name]]).filter(([, value]) => value !== undefined);
+        input = { ...(body as object), ...Object.fromEntries(kept) };
+      }
+      const { parentId, data } = await validate(tx, ctx.companyId, employeeId, kind, def, input);
       if (kind === "bank") {
         data.status = (existing.data as Data).status;
         if (data.status === "Active") await syncBank(tx, ctx.companyId, employeeId, data);

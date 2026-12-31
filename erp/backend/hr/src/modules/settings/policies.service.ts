@@ -5,10 +5,10 @@ import { audit } from "../../../../src/shared/audit";
 import { AppError } from "../../../../src/shared/errors";
 import type { Ctx } from "../../../../src/shared/http";
 import { required } from "../../../../src/shared/validation";
-import { lockCompany } from "../../shared/employee";
+import { fullName, lockCompany } from "../../shared/employee";
 import { compact, schemaFrom } from "../../shared/fields";
 import { addDays, addMonths, iso, utcDate } from "../../shared/time";
-import { LIVE } from "../leave/leave.service";
+import { carryForwardPlan, LIVE } from "../leave/balance.service";
 import { EXPENSE_TAG_FIELDS, EXPENSE_TYPE_FIELDS, HOLIDAY_FIELDS, LEAVE_POLICY_FIELDS, LEAVE_RULE_FIELDS, LOCATION_FIELDS } from "./settings.fields";
 
 const time = z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/, "Use a time such as 09:00.");
@@ -21,6 +21,16 @@ const workPolicySchema = z.strictObject({
 });
 
 const fieldError = (field: string, message: string) => AppError.badRequest(message, [{ field, message }]);
+
+/** Days as typed, at most 366. Empty means no figure. */
+const days = z.union([z.string(), z.number()]).transform((v) => String(v).trim())
+  .pipe(z.string().regex(/^(\d{1,3}(\.\d{1,2})?)?$/, "Enter days such as 14 or 14.5.").refine((v) => Number(v) <= 366, "Cannot exceed 366 days."));
+/** One row per year of service; the last row also covers the years after it. */
+const serviceYears = z.array(z.strictObject({
+  allowance: days.pipe(z.string().min(1, "Enter the allowance.")), carryForward: days.optional(), negativeCarryForward: days.optional(),
+})).max(10).optional();
+const locationSchema = schemaFrom(LOCATION_FIELDS).extend({ employeeIds: z.array(z.uuid()).max(2000).default([]) });
+const leavePolicySchema = schemaFrom([...LEAVE_POLICY_FIELDS, ...LEAVE_RULE_FIELDS]).extend({ years: serviceYears });
 
 /** A simple settings table: list, create, update and delete, each audited. */
 export interface Resource {
@@ -48,13 +58,16 @@ export const RESOURCES: Record<string, Resource> = {
   },
   "leave-policies": {
     label: "leave policy",
-    schema: parsed(schemaFrom([...LEAVE_POLICY_FIELDS, ...LEAVE_RULE_FIELDS])),
+    schema: parsed(leavePolicySchema),
     delegate: (tx) => delegate(tx.hrLeavePolicy),
     list: async (tx, companyId) =>
       (await tx.hrLeavePolicy.findMany({ where: { companyId }, orderBy: [{ category: "asc" }, { name: "asc" }] }))
         .map(({ rules, allowance, ...r }) => ({ ...(rules as object), ...r, allowance: allowance.toFixed(2) })),
     data: async (_tx, _companyId, v) => {
       if (Number(v.allowance) > 366) throw fieldError("allowance", "Cannot exceed 366 days.");
+      if (v.progressive && !(v.years as unknown[] | undefined)?.length) throw fieldError("progressive", "Add the allowance of at least the first year of service.");
+      if (v.lifetimeLimit && !v.lifetimeCount) throw fieldError("lifetimeCount", "Enter the limit.");
+      if (v.limitScope === "Group" && !v.limitGroup) throw fieldError("limitGroup", "Name the group that shares this limit.");
       const columns = ["category", "name", "policyCode", "allowance", "countBasis", "active", "overBooking", "hrOnly", "allowDuringProbation", "description"];
       const all = compact(v);
       return {
@@ -79,18 +92,22 @@ export const RESOURCES: Record<string, Resource> = {
   },
   locations: {
     label: "attendance location",
-    schema: parsed(schemaFrom(LOCATION_FIELDS)),
+    schema: parsed(locationSchema),
     delegate: (tx) => delegate(tx.hrLocation),
     list: async (tx, companyId) =>
       (await tx.hrLocation.findMany({ where: { companyId }, orderBy: { name: "asc" } }))
         .map((r) => ({ ...r, radius: String(r.radius), latitude: r.latitude.toString(), longitude: r.longitude.toString() })),
-    data: async (_tx, _companyId, v) => {
+    data: async (tx, companyId, v) => {
+      const employeeIds = [...new Set(v.employeeIds as string[])];
+      if (employeeIds.length !== (await tx.employee.count({ where: { companyId, id: { in: employeeIds } } }))) {
+        throw fieldError("employeeIds", "Select employees from the list.");
+      }
       const coordinate = (field: "latitude" | "longitude", limit: number) => {
         const text = String(v[field]);
         if (!/^-?\d{1,3}(\.\d{1,8})?$/.test(text) || Math.abs(Number(text)) > limit) throw fieldError(field, `Enter a number from -${limit} to ${limit}.`);
         return Number(text).toFixed(6);
       };
-      return { name: v.name, nameKey: nameKey(v.name), radius: Number(v.radius), latitude: coordinate("latitude", 90), longitude: coordinate("longitude", 180), description: v.description ?? null };
+      return { name: v.name, nameKey: nameKey(v.name), radius: Number(v.radius), latitude: coordinate("latitude", 90), longitude: coordinate("longitude", 180), description: v.description ?? null, employeeIds };
     },
   },
   "expense-types": {
@@ -139,10 +156,39 @@ export const resourceService = {
     }),
 };
 
+export const assignSchema = z.strictObject({ employeeIds: z.array(z.uuid()).min(1, "Select at least one employee.").max(2000) });
+
+/** Which work policy each active employee is on, and putting several on one at once. */
+export const assignmentService = {
+  list: (ctx: Ctx) =>
+    withTenant(ctx.companyId, async (tx) =>
+      (await tx.employee.findMany({
+        where: { companyId: ctx.companyId, status: "ACTIVE" }, orderBy: [{ firstName: "asc" }, { lastName: "asc" }],
+        select: { id: true, code: true, firstName: true, lastName: true, hr: { select: { workPolicyId: true } } },
+      })).map((e) => ({ id: e.id, code: e.code, name: fullName(e), workPolicyId: e.hr?.workPolicyId ?? null }))),
+
+  assign: (ctx: Ctx, workPolicyId: string, chosen: string[]) =>
+    withTenant(ctx.companyId, async (tx) => {
+      const companyId = ctx.companyId;
+      const policy = await tx.hrWorkPolicy.findFirst({ where: { companyId, id: workPolicyId }, select: { name: true } });
+      if (!policy) throw AppError.notFound("Work policy not found.");
+      const employeeIds = [...new Set(chosen)];
+      if (employeeIds.length !== (await tx.employee.count({ where: { companyId, id: { in: employeeIds } } }))) {
+        throw fieldError("employeeIds", "Select employees from the list.");
+      }
+      await tx.hrEmployee.createMany({ data: employeeIds.map((employeeId) => ({ companyId, employeeId, workPolicyId })), skipDuplicates: true });
+      await tx.hrEmployee.updateMany({ where: { companyId, employeeId: { in: employeeIds } }, data: { workPolicyId } });
+      await audit(tx, ctx, "Updated", `work policy ${policy.name}`, `Assigned the policy to ${employeeIds.length} employee(s)`);
+      return { assigned: employeeIds.length };
+    }),
+};
+
 export const periodSchema = z.strictObject({ startDate: z.iso.date("Use a valid date.") });
 export const finishSchema = z.strictObject({
   holidaysPosted: z.literal(true, "Confirm that holidays are posted."),
   adjustmentsPosted: z.literal(true, "Confirm that adjustments are posted."),
+  /** Needed when days would be carried into the next period. */
+  carryForwardConfirmed: z.boolean().default(false),
 });
 
 async function period(tx: Tx, companyId: string, id: string) {
@@ -180,8 +226,19 @@ export const periodService = {
       await audit(tx, ctx, "Action", "leave period", `Activated the period starting ${iso(row.startDate)}`);
     }),
 
-  /** Cannot be undone. Nothing is carried forward automatically. */
-  finish: (ctx: Ctx, id: string) =>
+  /** What finishing would carry forward, to be checked before anything is posted. */
+  carryForward: (ctx: Ctx, id: string) =>
+    withTenant(ctx.companyId, async (tx) => {
+      const plan = await carryForwardPlan(tx, ctx.companyId, await period(tx, ctx.companyId, id));
+      return {
+        next: plan.next ? { startDate: iso(plan.next.startDate), endDate: iso(plan.next.endDate) } : null,
+        earlierUnfinished: plan.earlier > 0,
+        rows: plan.rows.map((r) => ({ ...r, id: `${r.employeeId}:${r.category}`, closing: r.closing.toFixed(2), carried: r.carried.toFixed(2) })),
+      };
+    }),
+
+  /** Cannot be undone. Carried days are posted into the next period, once. */
+  finish: (ctx: Ctx, id: string, carryForwardConfirmed: boolean) =>
     withTenant(ctx.companyId, async (tx) => {
       // Waits for bookings in progress, so none is left pending in a finished period.
       await tx.$queryRaw`SELECT "id" FROM "hr_leave_periods" WHERE "companyId" = ${ctx.companyId}::uuid AND "id" = ${id}::uuid FOR UPDATE`;
@@ -189,8 +246,23 @@ export const periodService = {
       if (row.status === "FINISHED") throw AppError.conflict("This period is already finished.");
       const pending = await tx.hrLeave.count({ where: { companyId: ctx.companyId, periodId: id, status: "PENDING" } });
       if (pending) throw AppError.conflict(`Approve or reject the ${pending} pending leave request(s) first.`);
+      const { earlier, next, rows } = await carryForwardPlan(tx, ctx.companyId, row);
+      if (rows.length) {
+        if (earlier) throw AppError.conflict("Finish the earlier leave period first, so its carried days are counted here.");
+        if (!next) throw AppError.conflict("Add the next leave period first, so the carried days have somewhere to go.");
+        if (!carryForwardConfirmed) throw AppError.conflict("Check the days to be carried forward and confirm them.");
+        await tx.hrLeaveAdjustment.createMany({
+          data: rows.map((r) => ({
+            companyId: ctx.companyId, employeeId: r.employeeId, periodId: next.id, category: r.category, kind: "CARRY_FORWARD" as const,
+            allowance: r.carried.toFixed(2), balanceBefore: r.closing.toFixed(2), date: next.startDate,
+            expiresOn: r.expiresOn ? utcDate(r.expiresOn) : null,
+            reason: `Carried from ${iso(row.startDate)} to ${iso(row.endDate)}`, createdByName: ctx.user.name,
+          })),
+        });
+      }
       await tx.hrLeavePeriod.update({ where: { id }, data: { status: "FINISHED" } });
-      await audit(tx, ctx, "Action", "leave period", `Finished the period starting ${iso(row.startDate)}`);
+      await audit(tx, ctx, "Action", "leave period", `Finished the period starting ${iso(row.startDate)}; carried ${rows.length} balance(s) forward`);
+      return { carried: rows.length };
     }),
 
   remove: (ctx: Ctx, id: string) =>

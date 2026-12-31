@@ -123,15 +123,22 @@ export const documentsService = {
       });
     }),
 
-  remove: (ctx: Ctx, id: string) =>
+  remove: (ctx: Ctx, id: string) => documentsService.removeMany(ctx, [id]),
+
+  /** All of them or none: an id that is not this company's stops the whole delete. */
+  removeMany: (ctx: Ctx, ids: string[]) =>
     withTenant(ctx.companyId, async (tx) => {
-      const document = await tx.hrDocument.findFirst({ where: { companyId: ctx.companyId, id } });
-      if (!document) throw AppError.notFound("Document not found.");
-      await removeFiles(tx, ctx.companyId, "document", id);
-      await tx.hrDocument.delete({ where: { id: document.id } });
-      await audit(tx, ctx, "Deleted", `document ${document.title}`, "Deleted a company document");
+      const where = { companyId: ctx.companyId, id: { in: ids } };
+      const documents = await tx.hrDocument.findMany({ where, select: { id: true, title: true } });
+      if (documents.length !== new Set(ids).size) throw AppError.notFound("Document not found.");
+      await removeFiles(tx, ctx.companyId, "document", { in: ids });
+      await tx.hrDocument.deleteMany({ where });
+      for (const document of documents) await audit(tx, ctx, "Deleted", `document ${document.title}`, "Deleted a company document");
+      return { deleted: documents.length };
     }),
 };
+
+export const deleteDocumentsSchema = z.strictObject({ ids: z.array(z.uuid()).min(1, "Select at least one document.").max(100) });
 
 export const calendarQuery = z.object({ year: z.coerce.number().int().min(2000).max(2100), employeeId: z.uuid() });
 export const teamQuery = z.object({ start: z.iso.date().optional() });
@@ -169,16 +176,17 @@ export const calendarService = {
     }),
 
   /** Every employee's leave in one week, Monday first. */
-  team: (ctx: Ctx, details: boolean, start?: string) =>
+  team: (ctx: Ctx, details: boolean, start?: string, employeeIds?: string[]) =>
     withTenant(ctx.companyId, async (tx) => {
       const companyId = ctx.companyId;
       const monday = weekStart(start ?? today((await getSettings(tx, companyId)).timeZone));
       const sunday = utcDate(addDays(monday, 6));
       const employees = await tx.employee.findMany({
-        where: { companyId, status: "ACTIVE" }, orderBy: { code: "asc" }, select: { id: true, firstName: true, lastName: true, departmentId: true, hr: { select: { teamId: true } } },
+        where: { companyId, status: "ACTIVE", ...(employeeIds ? { id: { in: employeeIds } } : {}) }, orderBy: { code: "asc" },
+        select: { id: true, firstName: true, lastName: true, departmentId: true, hr: { select: { teamId: true } } },
       });
       const leaves = await tx.hrLeave.findMany({
-        where: { companyId, status: { in: ["PENDING", "APPROVED"] }, fromDate: { lte: sunday }, toDate: { gte: utcDate(monday) } },
+        where: { companyId, status: { in: ["PENDING", "APPROVED"] }, fromDate: { lte: sunday }, toDate: { gte: utcDate(monday) }, employeeId: { in: employees.map((e) => e.id) } },
       });
       return {
         start: monday,

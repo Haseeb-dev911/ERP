@@ -166,6 +166,9 @@ model Employee {
   hrClaims            HrExpenseClaim[]    @relation("claimant")
   hrClaimsManaged     HrExpenseClaim[]    @relation("claimManager")
   hrKudos             HrKudos[]
+  hrInvitations       HrInvitation[]
+  hrScopeOf           HrManagerScope[]    @relation("scopeOf")
+  hrScopedUnder       HrManagerScope[]    @relation("scopeMember")
 
   @@unique([companyId, id])
   @@unique([companyId, code])

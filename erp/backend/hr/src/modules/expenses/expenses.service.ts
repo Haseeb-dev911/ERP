@@ -1,13 +1,15 @@
 import { Decimal } from "decimal.js";
 import { z } from "zod";
 import { withTenant, type Tx } from "../../../../src/database/prisma";
+import type { Prisma } from "../../../../src/generated/prisma/client";
 import { audit } from "../../../../src/shared/audit";
 import { AppError } from "../../../../src/shared/errors";
 import type { Ctx } from "../../../../src/shared/http";
 import { amount, optional } from "../../../../src/shared/validation";
 import { fullName, lockEmployee, requireEmployee } from "../../shared/employee";
 import { removeFiles } from "../../shared/files";
-import { deliver, messages, type Message } from "../../shared/notify";
+import { deliver, notify, type Outgoing } from "../../shared/notify";
+import { assertNotSelf } from "../../shared/self";
 import { getSettings } from "../../shared/settings";
 import { iso, today, utcDate } from "../../shared/time";
 import { attendanceService } from "../attendance/attendance.service";
@@ -65,18 +67,30 @@ async function editableExpense(tx: Tx, companyId: string, id: string) {
   return { employee, expense };
 }
 
-async function claimMessages(tx: Tx, companyId: string, claimId: string, kind: "claimRequest" | "claimDecision") {
-  const { notifications } = await getSettings(tx, companyId);
-  const claim = await tx.hrExpenseClaim.findFirstOrThrow({ where: { companyId, id: claimId }, include: { employee: true, manager: true, expenses: true } });
-  return messages(notifications[kind], [kind === "claimRequest" ? claim.manager.email : claim.employee.email], {
-    employee_name: fullName(claim.employee), claim_amount: total(claim.expenses), claim_status: claim.status.toLowerCase(),
+/** Nobody moves their own claim: approving, paying or reopening it. */
+async function assertNotOwnClaim(tx: Tx, ctx: Ctx, id: string) {
+  const claim = await tx.hrExpenseClaim.findFirst({ where: { companyId: ctx.companyId, id }, select: { employeeId: true } });
+  if (claim) await assertNotSelf(tx, ctx, claim.employeeId);
+}
+
+/** The chosen approver hears of a new claim, the claimant of what happens to it. */
+async function claimNotice(tx: Tx, ctx: Ctx, claimId: string, event: "submitted" | "approved" | "rejected" | "returned") {
+  const claim = await tx.hrExpenseClaim.findFirstOrThrow({ where: { companyId: ctx.companyId, id: claimId }, include: { employee: true, expenses: true } });
+  const submitted = event === "submitted";
+  return notify(tx, ctx.companyId, {
+    to: submitted ? { approverId: claim.managerId, otherwise: "claims.approve" } : { employeeIds: [claim.employeeId] },
+    template: submitted ? "claimRequest" : "claimDecision",
+    // A claim can be returned and decided again, so a later decision is a new event.
+    key: `claim:${claimId}:${event}:${(claim.decidedAt ?? claim.createdAt).getTime()}${event === "returned" ? `:${Date.now()}` : ""}`,
+    values: { employee_name: fullName(claim.employee), claim_amount: total(claim.expenses), claim_status: event },
+    actorId: ctx.user.id,
   });
 }
 
 export const expensesService = {
-  list: (ctx: Ctx) =>
+  list: (ctx: Ctx, employeeIds?: string[]) =>
     withTenant(ctx.companyId, async (tx) =>
-      (await tx.hrExpense.findMany({ where: { companyId: ctx.companyId }, include: { ...include, claim: { select: { status: true } } }, orderBy: { date: "desc" }, take: 3000 }))
+      (await tx.hrExpense.findMany({ where: { companyId: ctx.companyId, ...(employeeIds ? { employeeId: { in: employeeIds } } : {}) }, include: { ...include, claim: { select: { status: true } } }, orderBy: { date: "desc" }, take: 3000 }))
         .map(({ employee, type, tag, claim, ...r }) => ({
           ...r, ...attendanceService.who(employee), type: type.name, tag: tag?.name ?? "", date: iso(r.date),
           amount: r.amount.toFixed(2), tax: r.tax.toFixed(2), total: total([r]), status: claim?.status ?? "PENDING",
@@ -108,10 +122,10 @@ export const expensesService = {
       await audit(tx, ctx, "Deleted", `expense of ${employee.code}`, `Deleted an expense of ${total([expense])}`);
     }),
 
-  claims: (ctx: Ctx) =>
+  claims: (ctx: Ctx, only: Prisma.HrExpenseClaimWhereInput = {}) =>
     withTenant(ctx.companyId, async (tx) =>
       (await tx.hrExpenseClaim.findMany({
-        where: { companyId: ctx.companyId }, orderBy: { createdAt: "desc" }, take: 2000,
+        where: { AND: [only, { companyId: ctx.companyId }] }, orderBy: { createdAt: "desc" }, take: 2000,
         include: { employee: attendanceService.person, manager: { select: { firstName: true, lastName: true } }, expenses: { select: { amount: true, tax: true } } },
       })).map(({ employee, manager, expenses, ...c }) => ({
         ...c, ...attendanceService.who(employee), manager: fullName(manager), claimDate: iso(c.claimDate), total: total(expenses), lines: expenses.length,
@@ -138,7 +152,7 @@ export const expensesService = {
     }),
 
   async submit(ctx: Ctx, input: z.output<typeof claimSchema>) {
-    let mail: Message[] = [];
+    let mail: Outgoing[] = [];
     const id = await withTenant(ctx.companyId, async (tx) => {
       const companyId = ctx.companyId;
       const employee = await lockEmployee(tx, companyId, input.employeeId);
@@ -153,7 +167,7 @@ export const expensesService = {
       const moved = await tx.hrExpense.updateMany({ where: { companyId, employeeId: employee.id, id: { in: ids }, claimId: null }, data: { claimId: claim.id } });
       if (moved.count !== ids.length) throw AppError.conflict("Some expenses are already claimed or are not this employee's.");
       await audit(tx, ctx, "Created", `claim of ${employee.code}`, `Submitted a claim with ${ids.length} expense(s)`);
-      mail = await claimMessages(tx, companyId, claim.id, "claimRequest");
+      mail = await claimNotice(tx, ctx, claim.id, "submitted");
       return claim.id;
     });
     await deliver(ctx.companyId, mail);
@@ -163,9 +177,10 @@ export const expensesService = {
   /** Approve, reject and pay. The status condition means a claim is decided once. */
   async move(ctx: Ctx, id: string, to: Status) {
     const from: Record<Status, Status[]> = { APPROVED: ["SUBMITTED"], REJECTED: ["SUBMITTED"], PAID: ["APPROVED"], SUBMITTED: [] };
-    let mail: Message[] = [];
+    let mail: Outgoing[] = [];
     await withTenant(ctx.companyId, async (tx) => {
       const companyId = ctx.companyId;
+      await assertNotOwnClaim(tx, ctx, id);
       const changed = await tx.hrExpenseClaim.updateMany({
         where: { companyId, id, status: { in: from[to] } }, data: { status: to, decidedByName: ctx.user.name, decidedAt: new Date() },
       });
@@ -175,16 +190,20 @@ export const expensesService = {
         throw AppError.conflict(`A ${claim.status.toLowerCase()} claim cannot be marked ${to.toLowerCase()}.`);
       }
       await audit(tx, ctx, "Action", "expense claim", `Claim ${to.toLowerCase()}`);
-      if (to !== "PAID") mail = await claimMessages(tx, companyId, id, "claimDecision");
+      if (to === "APPROVED" || to === "REJECTED") mail = await claimNotice(tx, ctx, id, to === "APPROVED" ? "approved" : "rejected");
     });
     await deliver(ctx.companyId, mail);
   },
 
   /** Sends a claim back a step. A paid claim can only go back to approved, so it cannot be claimed again. */
-  send: (ctx: Ctx, id: string, to: z.output<typeof returnSchema>["to"]) =>
-    withTenant(ctx.companyId, async (tx) => {
+  async send(ctx: Ctx, id: string, to: z.output<typeof returnSchema>["to"]) {
+    let mail: Outgoing[] = [];
+    await withTenant(ctx.companyId, async (tx) => {
       const companyId = ctx.companyId;
       const from: Status[] = to === "EXPENSES" ? ["SUBMITTED", "APPROVED", "REJECTED"] : to === "SUBMITTED" ? ["APPROVED", "REJECTED"] : ["PAID"];
+      await assertNotOwnClaim(tx, ctx, id);
+      // Written now, while the claim still exists; a refusal below undoes it with everything else.
+      if (await tx.hrExpenseClaim.count({ where: { companyId, id, status: { in: from } } })) mail = await claimNotice(tx, ctx, id, "returned");
       // Every write is conditional on the status, and a refusal rolls all of them back.
       if (to === "EXPENSES") await tx.hrExpense.updateMany({ where: { companyId, claimId: id }, data: { claimId: null } });
       const changed = to === "EXPENSES"
@@ -192,5 +211,7 @@ export const expensesService = {
         : await tx.hrExpenseClaim.updateMany({ where: { companyId, id, status: { in: from } }, data: { status: to, decidedByName: null, decidedAt: null } });
       if (!changed.count) throw AppError.conflict("This claim cannot be returned to that step.");
       await audit(tx, ctx, "Action", "expense claim", `Returned the claim to ${to.toLowerCase()}`);
-    }),
+    });
+    await deliver(ctx.companyId, mail);
+  },
 };

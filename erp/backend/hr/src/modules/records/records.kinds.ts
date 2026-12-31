@@ -22,6 +22,17 @@ const reminder: FieldSpec[] = [
 ];
 const notes: FieldSpec = { name: "notes", label: "Notes", type: "textarea" };
 
+/** The stored keys holding pay or cost figures: shown and written only with "salary.view". */
+export const moneyKeys = (kind: string, def: KindDef) =>
+  [...def.fields.filter((f) => f.type === "money").map((f) => f.name), ...(kind === "membership" ? ["totalContribution"] : [])];
+
+/** The tabs as someone without that permission gets them. */
+export const withoutMoney = (kinds: Record<string, KindDef>) =>
+  Object.fromEntries(Object.entries(kinds).map(([kind, def]) => {
+    const hidden = new Set(moneyKeys(kind, def));
+    return [kind, { ...def, fields: def.fields.filter((f) => !hidden.has(f.name)), columns: def.columns.filter((c) => !hidden.has(c)) }];
+  }));
+
 /** The profile's list tabs, with the fields observed in FastHR. */
 export const KINDS: Record<string, KindDef> = {
   emergency: {

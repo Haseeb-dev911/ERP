@@ -43,3 +43,14 @@ export const adjustmentSchema = z.strictObject({
   reason: optional(300),
 });
 export type AdjustmentInput = z.output<typeof adjustmentSchema>;
+
+export const calculationSchema = z.strictObject({
+  type: z.enum(["JOINING", "TERMINATION", "SWAP"], "Select a calculation."),
+  category: z.enum(["ANNUAL", "CASUAL", "SICK"], "Select a leave type."),
+  /** Joining date, end date or the date of the policy change. */
+  date: day,
+  oldPolicyId: id,
+  reason: optional(300),
+});
+/** `adjustment` is the figure HR saw: nothing is posted if it has since changed. */
+export const postCalculationSchema = calculationSchema.extend({ adjustment: z.string().regex(/^-?\d{1,3}(\.\d{1,2})?$/, "Calculate first.") });

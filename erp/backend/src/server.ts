@@ -1,3 +1,4 @@
+import { startReminders } from "../hr/src/modules/notifications/reminders";
 import { createApp } from "./app";
 import { env } from "./config/env";
 import { prisma } from "./database/prisma";
@@ -10,6 +11,7 @@ const server = createApp().listen(env.PORT, (error?: Error) => {
     process.exit(1);
   }
   console.log(`API listening on http://localhost:${env.PORT}`);
+  startReminders();
 });
 
 let closing = false;

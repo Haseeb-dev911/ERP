@@ -8,6 +8,8 @@ General conventions (envelope, errors, CSRF, cookies) are those of the rest of t
 - The company is taken from the URL and checked against the user. A company the user does not
   belong to, or one of another module, answers **404**.
 - A missing permission answers **403**. The owner holds every permission.
+- The paths below are the **HR side** unless they start with `/me`, `/team` or `/notifications`. An HR
+  role is needed for them; an HR user linked to an employee also needs active employment.
 - Unknown body fields are rejected (strict schemas).
 
 ## Errors
@@ -25,8 +27,72 @@ General conventions (envelope, errors, CSRF, cookies) are those of the rest of t
 
 | Method and path | Body | Permission |
 |---|---|---|
-| `GET /api/v1/hr/companies` | | signed in (own companies) |
+| `GET /api/v1/hr/companies` | | signed in: companies owned or invited to, each with `role` and `dashboards` |
 | `POST /api/v1/hr/companies` | `name`, `leaveStartMonth` 1-12, `timeZone` (`Asia/Karachi` or `Europe/London`) | signed in |
+
+## Online access
+
+| Method and path | Body | Permission |
+|---|---|---|
+| `GET /users` | | `roles.manage` |
+| `PUT /users/{userId}/access` | `access[]`: `dashboard` (`HR`, `MANAGER`, `EMPLOYEE`), `roleId` | `roles.manage` |
+| `DELETE /users/{userId}/access` | | `roles.manage` |
+| `GET /invitations`, `POST /invitations` | `email`, `employeeId`, `access[]`, `scope` | `roles.manage` |
+| `POST /invitations/{id}/resend`, `DELETE /invitations/{id}` | | `roles.manage` |
+| `GET /employees/{employeeId}/access` | | `roles.manage` |
+| `PUT /employees/{employeeId}/manager-scope` | `employeeIds[]`, `teamIds[]`, `groupIds[]` | `roles.manage` |
+
+Only the owner may give, change or remove HR access. See
+[business logic](HR_BUSINESS_LOGIC.md#access) for the other limits on non-owners.
+
+Public, outside the company base path, rate limited. The emailed token is the proof; it travels in the
+body, never in a path:
+
+| Method and path | Body |
+|---|---|
+| `POST /api/v1/hr/invitations/preview` | `companyId`, `token` |
+| `POST /api/v1/hr/invitations/accept` | `companyId`, `token`, and `name` + `password` for a new account |
+
+An existing account must be signed in as the invited address (403 `SIGN_IN_REQUIRED`).
+
+## Employee side (`/me`)
+
+The person is always the signed-in user; an employee id in a request is ignored.
+
+| Method and path | Permission |
+|---|---|
+| `GET /me`, `GET /me/options` | the Employee dashboard |
+| `GET`, `PUT`, `DELETE /me/photo` | the Employee dashboard |
+| `GET /me/leave`, `GET /me/leaves` | `self.leaves.view` |
+| `POST /me/leaves/preview`, `POST /me/leaves`, `POST /me/leaves/{id}/cancel` (pending only) | `self.leaves.add` |
+| `GET /me/attendance`, `GET /me/attendance/status` | `self.attendance.view` |
+| `POST /me/attendance/clock-in`, `/clock-out` (`latitude`, `longitude`) | `self.attendance.clock` |
+| `GET`, `POST /me/toil`, `/me/overtime` | `self.toil.*`, `self.overtime.*` |
+| `GET`, `POST`, `PUT`, `DELETE /me/expenses` | `self.expenses.view` / `self.expenses.manage` |
+| `GET`, `POST /me/claims` | `self.claims.view` / `self.claims.add` |
+| `GET`, `POST /me/kudos` | `self.kudos.view` / `self.kudos.add` |
+| `GET /me/calendar` | `self.calendar.view` |
+| `GET`, `POST /me/files`, `GET /me/files/{id}` | the leave or expense permission; 20 MB per employee |
+
+## Manager side (`/team`)
+
+Only the manager's team. Anyone outside it answers 404.
+
+| Method and path | Permission |
+|---|---|
+| `GET /team` | `team.employees.view` |
+| `GET /team/leaves`; `POST /team/leaves/preview`, `POST /team/leaves`; `POST /team/leaves/{id}/approve`, `/reject`, `/cancel` | `team.leaves.view` / `.add` / `.approve` |
+| `GET /team/attendance`, `/team/attendance/board`; `POST /team/attendance/clock-in`, `/clock-out` | `team.attendance.view` / `.clock` |
+| `GET`, `POST /team/toil`, `/team/overtime`; `POST …/{id}/approve`, `/reject` | `team.toil.*`, `team.overtime.*` |
+| `GET /team/claims`, `/team/claims/{id}`; `POST …/{id}/approve`, `/reject` | `team.claims.view` / `.approve` |
+| `GET /team/calendar` | `team.calendar.view`; types and notes also need `team.leaves.view` |
+
+## Notifications
+
+| Method and path | Who |
+|---|---|
+| `GET /notifications` (`unread`, latest 50) | anyone with access, own only |
+| `POST /notifications/read` | same |
 
 ## Form data and dashboard
 
@@ -50,6 +116,8 @@ Widgets: `quickActions`, `employeeOverview`, `pendingApprovals`, `attendance`, `
 | `PUT /employees/{id}/employment` (includes `leaveApproverIds[]`, `expenseApproverIds[]`) | `employees.edit` |
 | `PUT /employees/{id}/policy` | `employees.edit` |
 | `DELETE /employees/{id}` | `employees.delete` |
+| `GET /employees/{id}/photo` | `profile.view` |
+| `PUT /employees/{id}/photo` (PNG or JPEG data URL, up to 1 MB), `DELETE …/photo` | `profile.edit` |
 | `GET /employees/import/template`, `POST /employees/import` (`fileName`, `data` base64, `validateOnly`) | `employees.import` |
 
 The exact field names of the three forms are returned by `GET /meta`.
@@ -79,6 +147,8 @@ Imports take a file of at most 2 MB, 200 columns and 10 MB unpacked (400 otherwi
 | `DELETE /leaves/{id}` | `leaves.delete` |
 | `GET /employees/{employeeId}/leave` (`periodId`) | `leaves.view` |
 | `POST /employees/{employeeId}/adjustments`, `DELETE …/adjustments/{id}` | `leaves.add` |
+| `POST …/adjustments/calculate` (`type`: `JOINING`, `TERMINATION`, `SWAP`; `category`, `date`, `oldPolicyId`) | `leaves.add` |
+| `POST …/adjustments/post` (the same plus `adjustment`, the figure shown; 409 if it has changed) | `leaves.add` |
 
 Booking body: `employeeId`, `category` (`ANNUAL`, `CASUAL`, `SICK`, `OTHER`, `TOIL`), `policyId`
 (for OTHER), `toilId` (for TOIL), `subType`, `fromDate`, `toDate`, `fromHalf`, `toHalf` (`FULL`,
@@ -134,6 +204,7 @@ approved field also needs `time.approve`.
 | `GET /kudos`, `GET /kudos/leaderboard` (`period`: week, month, year) | `kudos.view` |
 | `POST /kudos`, `PUT | DELETE /kudos/{id}` | `kudos.manage` |
 | `GET /documents`, `POST /documents/{id}/read` | `documents.view` |
+| `POST /documents/delete` (`ids[]`, up to 100) | `documents.manage` |
 | `POST /documents`, `PUT | DELETE /documents/{id}` | `documents.manage` |
 
 Without `leaves.view`, both calendar endpoints show a leave only as `LEAVE`, with no notes.
@@ -159,7 +230,8 @@ first bytes. Removing a file from a leave that is no longer pending needs `leave
 | `GET /reports` | `reports.view` |
 | `GET /reports/{key}` | `reports.view` and the report's own permission |
 | `GET /reports/{key}/export?format=xlsx` or `pdf` | also `reports.export` |
-| `PUT | DELETE /reports/{key}/settings` (`title`, `hidden[]`, `landscape`) | also `settings.manage` |
+| `PUT | DELETE /reports/{key}/settings` (`title`, `hidden[]`, `order[]`, `columns` (width, align, decimals), `range`, `landscape`, `margins`, `pageNumbers`, `printedDate`, `grandTotal`, `criteria`, `header[]`) | also `settings.manage` |
+| `GET /reports/logo` | `reports.view` |
 
 A PDF holds at most 2,000 rows (409 otherwise).
 
@@ -176,6 +248,17 @@ Criteria: `departmentId`, `teamId`, `employeeId`, `groupBy`, `range` (`today`, `
 `thisWeek`, `lastWeek`, `nextWeek`, `thisMonth`, `lastMonth`, `nextMonth`, `custom` with `from`,
 `to`), `attendanceMode`, `category`, `periodId`.
 
+## Print documents
+
+| Method and path | Permission |
+|---|---|
+| `GET /printing/options`, `GET /printing/templates`, `POST /printing/preview` | `settings.view` |
+| `POST /printing/templates`, `PUT | DELETE …/{id}`, `POST …/{id}/copy` | `settings.manage` |
+| `GET /print/{document}` (`employeeId` or `claimId`, `templateId`) | the document's own view permission |
+
+`document`: `employee`, `leave`, `equipment`, `overtime`, `toil`, `claim`. Without `profile.view`, only
+list-level employee fields are printed. The payslip is printed by payroll, unchanged.
+
 ## Settings
 
 | Method and path | Permission |
@@ -183,10 +266,16 @@ Criteria: `departmentId`, `teamId`, `employeeId`, `groupBy`, `range` (`today`, `
 | `GET /settings` / `PATCH /settings` | `settings.view` / `settings.manage` |
 | `GET /attendance-modes` / `PUT /attendance-modes` | `settings.view` / `settings.manage` |
 | `/work-policies`, `/leave-policies`, `/holidays`, `/locations`, `/expense-types`, `/expense-tags`: `GET`, `POST`, `PUT /{id}`, `DELETE /{id}` | `settings.view` to read, `settings.manage` to write |
-| `GET /leave-periods`, `POST /leave-periods` (`startDate`), `POST …/{id}/activate`, `…/{id}/finish` (`holidaysPosted`, `adjustmentsPosted`), `DELETE …/{id}` | same |
+| `GET /leave-periods`, `POST /leave-periods` (`startDate`), `POST …/{id}/activate`, `GET …/{id}/carry-forward` (what finishing would move), `POST …/{id}/finish` (`holidaysPosted`, `adjustmentsPosted`), `DELETE …/{id}` | same |
+| `GET /work-policies/assignments` | `settings.view` and `employees.view` |
+| `POST /work-policies/{id}/employees` (`employeeIds[]`) | `settings.manage` and `employees.edit` |
 | `/lists/{list}`: `GET`, `POST`, `PUT /{id}`, `DELETE /{id}` | same |
 | `/roles`: `GET`, `POST`, `PUT /{id}`, `DELETE /{id}`; `GET /users` | `roles.manage`; a role holding a permission the caller lacks cannot be created, changed or removed (403) |
 | `GET /logs` (`event`, `user`, `search`, `from`, `to`, `page`) | `logs.view` |
+
+## Account
+
+`PATCH /api/v1/auth/me` (`name`) changes the signed-in person's own name.
 
 ## Payroll endpoints used by HR
 

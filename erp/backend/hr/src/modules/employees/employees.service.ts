@@ -1,13 +1,15 @@
 import { markOpenRunStale } from "../../../../payroll/src/modules/runs/stale";
 import { missingForPayroll } from "../../../../payroll/src/modules/runs/readiness";
 import { nextCode } from "../../../../payroll/src/setup";
-import { withTenant, type Tx } from "../../../../src/database/prisma";
+import { prisma, withTenant, type Tx } from "../../../../src/database/prisma";
 import type { Prisma } from "../../../../src/generated/prisma/client";
 import { audit } from "../../../../src/shared/audit";
 import { AppError } from "../../../../src/shared/errors";
 import type { Ctx } from "../../../../src/shared/http";
 import { fullName, lockCompany, requireEmployee } from "../../shared/employee";
 import { compact } from "../../shared/fields";
+import { assertNotOwnRecord } from "../../shared/self";
+import { photoIdOf } from "../../shared/photo";
 import { iso, utcDate } from "../../shared/time";
 import { valuesIn } from "../lists/lists.service";
 import { clearRecords } from "./employees.history";
@@ -52,17 +54,30 @@ async function createOne(tx: Tx, ctx: Ctx, input: AddInput & Record<string, unkn
   return employee;
 }
 
+/** What each login may do in the company, as the list's "Roles" column shows it. */
+async function rolesByUser(tx: Tx, companyId: string) {
+  const { ownerId } = await prisma.company.findUniqueOrThrow({ where: { id: companyId }, select: { ownerId: true } });
+  const members = await tx.hrMember.findMany({ where: { companyId }, select: { userId: true, role: { select: { name: true } } }, orderBy: { dashboard: "asc" } });
+  const roles = new Map<string, string[]>();
+  for (const m of members) roles.set(m.userId, [...(roles.get(m.userId) ?? []), m.role.name]);
+  return roles.set(ownerId, ["Owner"]);
+}
+
 export const employeesService = {
-  list: (ctx: Ctx) =>
-    withTenant(ctx.companyId, async (tx) =>
-      (await repo.list(tx, ctx.companyId)).map((e) => ({
+  /** `withRoles` is for those who manage access: others see only whether someone can sign in. */
+  list: (ctx: Ctx, withRoles: boolean) =>
+    withTenant(ctx.companyId, async (tx) => {
+      const roles = withRoles ? await rolesByUser(tx, ctx.companyId) : null;
+      return (await repo.list(tx, ctx.companyId)).map((e) => ({
         id: e.id, code: e.code, refNo: e.externalCode, preferredName: e.hr?.preferredName ?? fullName(e), mobile: e.mobile, email: e.email,
         department: e.department?.name ?? "", departmentId: e.departmentId, jobTitle: e.designation?.name ?? "", designationId: e.designationId,
         team: e.hr?.team?.name ?? "", teamId: e.hr?.teamId ?? null, locationId: e.hr?.locationId ?? null,
         managers: e.hrApprovers.map((a) => fullName(a.approver)).join(", "), isManager: e.hr?.isManager ?? false,
         title: e.title, firstName: e.firstName, lastName: e.lastName, joiningDate: day(e.joiningDate), status: e.status,
         employmentStatus: e.hr?.employmentStatus ?? "", online: !!e.hr?.userId, payrollMissing: missingForPayroll(e),
-      }))),
+        ...(roles ? { roles: (e.hr?.userId ? roles.get(e.hr.userId) ?? [] : []).join(", ") } : {}),
+      }));
+    }),
 
   get: (ctx: Ctx, id: string) =>
     withTenant(ctx.companyId, async (tx) => {
@@ -72,7 +87,7 @@ export const employeesService = {
       const personal = (hr?.personal ?? {}) as Record<string, string>;
       return {
         id: e.id, code: e.code, name: fullName(e), department: e.department?.name ?? "", jobTitle: e.designation?.name ?? "",
-        status: e.status, online: !!hr?.userId, payrollMissing: missingForPayroll(e),
+        status: e.status, online: !!hr?.userId, payrollMissing: missingForPayroll(e), photoId: await photoIdOf(tx, ctx.companyId, id),
         personal: {
           ...personal,
           title: e.title, firstName: e.firstName, middleName: hr?.middleName, lastName: e.lastName, preferredName: hr?.preferredName,
@@ -144,6 +159,11 @@ export const employeesService = {
         ...expenseApproverIds.map((approverId) => ({ approverId, kind: "EXPENSE" })),
       ];
       if (approvers.some((a) => a.approverId === id)) throw fieldError("leaveApproverIds", "An employee cannot approve their own requests.");
+      // Who approves one's own requests is not one's own to choose.
+      const chosen = (rows: { approverId: string; kind: string }[]) => rows.map((a) => `${a.kind}:${a.approverId}`).sort().join();
+      if (chosen(approvers) !== chosen(await tx.hrApprover.findMany({ where: { companyId, employeeId: id } }))) {
+        await assertNotOwnRecord(tx, ctx, id);
+      }
       const ids = [...new Set(approvers.map((a) => a.approverId))];
       if (ids.length !== (await tx.employee.count({ where: { companyId, id: { in: ids } } }))) throw fieldError("leaveApproverIds", "Select employees from the list.");
 

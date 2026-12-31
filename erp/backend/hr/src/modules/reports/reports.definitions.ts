@@ -4,7 +4,9 @@ import { fullName } from "../../shared/employee";
 import type { Permission } from "../../shared/permissions";
 import { ATTENDANCE_MODES, type LeaveCategory, type Settings } from "../../shared/settings";
 import { iso, localParts, utcDate } from "../../shared/time";
-import { policyBalance, toilBalances } from "../leave/leave.service";
+import { breakOn, dayFigures } from "../attendance/attendance.calc";
+import { policyBalance } from "../leave/balance.service";
+import { toilBalances } from "../leave/leave.service";
 
 export type ColumnType = "text" | "number" | "minutes";
 export interface Column { key: string; label: string; type: ColumnType; total: boolean }
@@ -183,10 +185,10 @@ export const REPORTS: Record<string, ReportDef> = {
         const policies = [e.hr?.annualPolicy, e.hr?.casualPolicy, e.hr?.sickPolicy, ...other]
           .filter((p) => !!p).filter((p) => !c.category || p.category === c.category);
         for (const policy of policies) {
-          const b = await policyBalance(tx, companyId, e.id, period.id, policy);
+          const b = await policyBalance(tx, companyId, e, period, policy, c.today);
           rows.push({
             ...who(e), leaveType: policy.category === "OTHER" ? policy.name : title(policy.category), available: b.available.toFixed(2),
-            assigned: b.allowance.plus(b.adjustment).toFixed(2), booked: b.approved.plus(b.pending).toFixed(2), period: label,
+            assigned: b.available.plus(b.approved).plus(b.pending).toFixed(2), booked: b.approved.plus(b.pending).toFixed(2), period: label,
           });
         }
         if (!c.category || c.category === "TOIL") {
@@ -239,16 +241,21 @@ export const REPORTS: Record<string, ReportDef> = {
     columns: [
       ...WHO, col("date", "Date"), col("inTime", "Clock-In Time"), col("inBy", "Clock-In By"), col("inSource", "Clock-In Source"),
       col("outTime", "Clock-Out Time"), col("outBy", "Clock-Out By"), col("outSource", "Clock-Out Source"), col("minutes", "Total Hours", "minutes", true),
+      col("breakMinutes", "Break", "minutes", true), col("netMinutes", "Net Hours", "minutes", true),
     ],
     rows: async (tx, companyId, c, settings) => {
       const { map, ids } = await lookup(tx, companyId, c);
       const records = await tx.hrAttendance.findMany({ where: { companyId, employeeId: { in: ids }, date: between(c) }, orderBy: [{ date: "asc" }, { inAt: "asc" }] });
+      const people = await tx.hrEmployee.findMany({ where: { companyId, employeeId: { in: ids } }, select: { employeeId: true, workPolicy: { select: { days: true } } } });
+      const policyOf = new Map(people.map((p) => [p.employeeId, p.workPolicy]));
+      const figures = dayFigures(records, (id, date) => breakOn(policyOf.get(id), date));
       return records.map((r) => {
         const out = r.outAt ? localParts(r.outAt, settings.timeZone) : null;
         return {
           ...who(map.get(r.employeeId)!), date: iso(r.date), inTime: localParts(r.inAt, settings.timeZone).time, inBy: r.inBy, inSource: r.inSource,
           outTime: !out ? "" : out.date === iso(r.date) ? out.time : `${out.date} ${out.time}`, outBy: r.outBy ?? "", outSource: r.outSource ?? "",
           minutes: r.outAt ? Math.floor((r.outAt.getTime() - r.inAt.getTime()) / 60_000) : null,
+          breakMinutes: figures.get(r.id)?.breakMinutes ?? null, netMinutes: figures.get(r.id)?.netMinutes ?? null,
         };
       });
     },

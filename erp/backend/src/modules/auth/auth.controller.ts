@@ -2,7 +2,7 @@ import type { Request, Response } from "express";
 import { COOKIE_NAMES, clearAuthCookies, setAuthCookies, setCsrfCookie } from "../../config/cookies";
 import { handle, parse, send } from "../../shared/http";
 import { authService } from "./auth.service";
-import { changePasswordSchema, emailSchema, loginSchema, newPasswordSchema, signupSchema, verifyEmailSchema } from "./auth.validation";
+import { changePasswordSchema, emailSchema, loginSchema, newPasswordSchema, profileSchema, signupSchema, verifyEmailSchema } from "./auth.validation";
 
 const meta = (req: Request) => ({ userAgent: req.get("user-agent"), ipAddress: req.ip });
 const refreshCookie = (req: Request): string | undefined => req.cookies?.[COOKIE_NAMES.REFRESH_TOKEN];
@@ -57,6 +57,9 @@ export const logoutAll = handle(async (req, res) => {
 });
 
 export const me = handle(async (req, res) => send(res, { user: req.user }));
+
+export const updateProfile = handle(async (req, res) =>
+  send(res, { user: await authService.updateProfile(req.user!.id, parse(profileSchema, req.body)) }, "Profile saved."));
 
 export const forgotPassword = handle(async (req, res) => {
   await authService.forgotPassword(parse(emailSchema, req.body).email);

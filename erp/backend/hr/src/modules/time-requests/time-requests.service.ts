@@ -6,6 +6,8 @@ import { AppError } from "../../../../src/shared/errors";
 import type { Ctx } from "../../../../src/shared/http";
 import { optional } from "../../../../src/shared/validation";
 import { fullName, lockEmployee } from "../../shared/employee";
+import { deliver, notify, type Outgoing } from "../../shared/notify";
+import { assertNotSelf } from "../../shared/self";
 import { getSettings } from "../../shared/settings";
 import { addMonths, duration, iso, localParts, utcDate } from "../../shared/time";
 import { attendanceService } from "../attendance/attendance.service";
@@ -41,6 +43,12 @@ const table = (tx: Tx, kind: Kind) => (kind === "toil" ? tx.hrToil : tx.hrOverti
 const noun = { toil: "TOIL", overtime: "overtime" };
 const minutes = (h?: number, m?: number) => (h === undefined && m === undefined ? null : (h ?? 0) * 60 + (m ?? 0));
 
+/** Writing one's own approved figure would be approving it. */
+async function assertMayEnter(tx: Tx, ctx: Ctx, kind: Kind, input: Toil | Overtime) {
+  const o = input as Overtime;
+  if (kind === "overtime" && (o.approvedHours !== undefined || o.approvedMinutes !== undefined)) await assertNotSelf(tx, ctx, input.employeeId);
+}
+
 function values(kind: Kind, input: Toil | Overtime) {
   const common = { employeeId: input.employeeId, fromDate: utcDate(input.fromDate), toDate: utcDate(input.toDate), detail: input.detail };
   if (kind === "toil") return { ...common, allowance: (input as Toil).allowance };
@@ -61,10 +69,10 @@ async function locked(tx: Tx, kind: Kind, companyId: string, id: string) {
 }
 
 export const timeRequestsService = {
-  list: (ctx: Ctx, kind: Kind) =>
+  list: (ctx: Ctx, kind: Kind, employeeIds?: string[]) =>
     withTenant(ctx.companyId, async (tx) => {
       const include = { employee: attendanceService.person };
-      const where = { companyId: ctx.companyId };
+      const where = { companyId: ctx.companyId, ...(employeeIds ? { employeeId: { in: employeeIds } } : {}) };
       // The day it was entered, on the company's calendar.
       const { timeZone } = await getSettings(tx, ctx.companyId);
       if (kind === "toil") {
@@ -83,28 +91,40 @@ export const timeRequestsService = {
       }));
     }),
 
-  create: (ctx: Ctx, kind: Kind, input: Toil | Overtime) =>
-    withTenant(ctx.companyId, async (tx) => {
+  async create(ctx: Ctx, kind: Kind, input: Toil | Overtime) {
+    let mail: Outgoing[] = [];
+    const id = await withTenant(ctx.companyId, async (tx) => {
       const employee = await lockEmployee(tx, ctx.companyId, input.employeeId);
+      await assertMayEnter(tx, ctx, kind, input);
       const row = await table(tx, kind).create({ data: { ...(values(kind, input) as { employeeId: string; fromDate: Date; toDate: Date; allowance: string }), companyId: ctx.companyId } });
       await audit(tx, ctx, "Created", `${noun[kind]} of ${employee.code}`, `Added ${noun[kind]} for ${input.fromDate}`);
-      return { id: row.id };
-    }),
+      mail = await notify(tx, ctx.companyId, {
+        to: { approversOf: employee.id, otherwise: "time.approve" }, template: "timeRequest", key: `${kind}:${row.id}:requested`,
+        values: { employee_name: fullName(employee), request_type: noun[kind], from_date: input.fromDate, to_date: input.toDate }, actorId: ctx.user.id,
+      });
+      return row.id;
+    });
+    await deliver(ctx.companyId, mail);
+    return { id };
+  },
 
   update: (ctx: Ctx, kind: Kind, id: string, input: Toil | Overtime) =>
     withTenant(ctx.companyId, async (tx) => {
       const { employee, row } = await locked(tx, kind, ctx.companyId, id);
       if (row.status !== "PENDING") throw AppError.conflict("Only a pending entry can be edited.");
       if (row.employeeId !== input.employeeId) throw AppError.conflict("The employee cannot be changed. Delete this entry and add another.");
+      await assertMayEnter(tx, ctx, kind, input);
       await table(tx, kind).update({ where: { id }, data: values(kind, input) });
       await audit(tx, ctx, "Updated", `${noun[kind]} of ${employee.code}`, `Edited ${noun[kind]}`);
     }),
 
-  decide: (ctx: Ctx, kind: Kind, id: string, status: "APPROVED" | "REJECTED", approved?: z.output<typeof approveOvertimeSchema>) =>
-    withTenant(ctx.companyId, async (tx) => {
+  async decide(ctx: Ctx, kind: Kind, id: string, status: "APPROVED" | "REJECTED", approved?: z.output<typeof approveOvertimeSchema>) {
+    let mail: Outgoing[] = [];
+    await withTenant(ctx.companyId, async (tx) => {
       const companyId = ctx.companyId;
       const { employee, row } = await locked(tx, kind, companyId, id);
       if (row.status !== "PENDING") throw AppError.conflict(`This entry is already ${row.status.toLowerCase()}.`);
+      await assertNotSelf(tx, ctx, row.employeeId);
       const decided = { status, decidedByName: ctx.user.name, decidedAt: new Date() };
       if (kind === "toil") {
         const months = (await getSettings(tx, companyId)).toilExpiryMonths;
@@ -119,7 +139,13 @@ export const timeRequestsService = {
         await tx.hrOvertime.update({ where: { id }, data: { ...decided, approvedMinutes } });
       }
       await audit(tx, ctx, "Action", `${noun[kind]} of ${employee.code}`, `${status === "APPROVED" ? "Approved" : "Rejected"} ${noun[kind]}`);
-    }),
+      mail = await notify(tx, ctx.companyId, {
+        to: { employeeIds: [row.employeeId] }, template: "timeDecision", key: `${kind}:${id}:${status}`, actorId: ctx.user.id,
+        values: { request_type: noun[kind], from_date: iso(row.fromDate), to_date: iso(row.toDate), request_status: status.toLowerCase() },
+      });
+    });
+    await deliver(ctx.companyId, mail);
+  },
 
   remove: (ctx: Ctx, kind: Kind, id: string) =>
     withTenant(ctx.companyId, async (tx) => {

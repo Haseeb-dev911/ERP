@@ -13,6 +13,7 @@ authRouter.post("/refresh", c.refresh);
 authRouter.post("/logout", c.logout);
 authRouter.post("/logout-all", authenticate, c.logoutAll);
 authRouter.get("/me", authenticate, c.me);
+authRouter.patch("/me", authenticate, c.updateProfile);
 authRouter.post("/forgot-password", passwordResetRateLimiter, c.forgotPassword);
 authRouter.post("/reset-password", passwordResetRateLimiter, c.resetPassword);
 authRouter.post("/change-password", authenticate, c.changePassword);

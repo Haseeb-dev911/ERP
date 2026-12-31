@@ -88,3 +88,13 @@ model EmailToken {
   @@index([userId, kind])
   @@map("email_tokens")
 }
+
+/// Daily counters that limit outgoing email. Not tenant data.
+model RateCounter {
+  key   String
+  day   DateTime @db.Date
+  count Int
+
+  @@id([key, day])
+  @@map("rate_counters")
+}

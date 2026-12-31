@@ -2,12 +2,12 @@ import { Router } from "express";
 import { withTenant } from "../../../../src/database/prisma";
 import { handle, send } from "../../../../src/shared/http";
 import { fullName } from "../../shared/employee";
-import { PERMISSION_GROUPS, type Permission } from "../../shared/permissions";
+import { EMPLOYEE_PERMISSION_GROUPS, MANAGER_PERMISSION_GROUPS, PERMISSION_GROUPS, type Permission } from "../../shared/permissions";
 import { getSettings } from "../../shared/settings";
 import { EMPLOYMENT_FIELDS, PERSONAL_FIELDS, POLICY_FIELDS } from "../employees/employees.fields";
 import { LISTS } from "../lists/lists.catalogue";
 import { listsService, valuesIn } from "../lists/lists.service";
-import { KINDS } from "../records/records.kinds";
+import { KINDS, withoutMoney } from "../records/records.kinds";
 import { EXPENSE_TAG_FIELDS, EXPENSE_TYPE_FIELDS, HOLIDAY_FIELDS, LEAVE_POLICY_FIELDS, LEAVE_RULE_FIELDS, LOCATION_FIELDS } from "../settings/settings.fields";
 
 export const metaRouter = Router({ mergeParams: true });
@@ -18,14 +18,14 @@ metaRouter.get("/meta", handle(async (req, res) => {
   send(res, {
     owner: !!req.isOwner,
     permissions: [...req.permissions!],
-    permissionGroups: PERMISSION_GROUPS,
+    permissionGroups: { HR: PERMISSION_GROUPS, MANAGER: MANAGER_PERMISSION_GROUPS, EMPLOYEE: EMPLOYEE_PERMISSION_GROUPS },
     lists: listsService.catalogue(),
     fields: {
       personal: PERSONAL_FIELDS, employment: EMPLOYMENT_FIELDS, policy: POLICY_FIELDS,
       "leave-policies": LEAVE_POLICY_FIELDS, leaveRules: LEAVE_RULE_FIELDS, holidays: HOLIDAY_FIELDS, locations: LOCATION_FIELDS,
       "expense-types": EXPENSE_TYPE_FIELDS, "expense-tags": EXPENSE_TAG_FIELDS,
     },
-    kinds: KINDS,
+    kinds: req.permissions!.has("salary.view") ? KINDS : withoutMoney(KINDS),
     leaveTypes: settings.leaveTypes.hr,
     timeZone: settings.timeZone,
     content: settings.content,

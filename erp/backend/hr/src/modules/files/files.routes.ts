@@ -6,7 +6,7 @@ import { AppError } from "../../../../src/shared/errors";
 import { handle, idParam, parse, send } from "../../../../src/shared/http";
 import { assertCan } from "../../shared/context";
 import { lockCompany, lockEmployee } from "../../shared/employee";
-import { decodeFile, MAX_COMPANY_BYTES, MAX_FILES, uploadFileSchema } from "../../shared/files";
+import { decodeFile, storeFile, uploadFileSchema } from "../../shared/files";
 import { heavyLimiter } from "../../shared/limits";
 import type { Permission } from "../../shared/permissions";
 import { KINDS } from "../records/records.kinds";
@@ -19,33 +19,35 @@ const ownerSchema = z.object({ ownerType: z.enum(OWNERS), ownerId: z.uuid() });
 type Action = "read" | "add" | "remove";
 
 /**
- * A file is as private as what it is attached to. Returns the permission that owner needs.
+ * A file is as private as what it is attached to. Returns every permission that owner needs.
  * For a change to an expense it also locks the employee, so a claim cannot be submitted meanwhile.
  */
-async function permissionFor(tx: Tx, companyId: string, ownerType: Owner, ownerId: string, action: Action): Promise<Permission> {
+async function permissionsFor(tx: Tx, companyId: string, ownerType: Owner, ownerId: string, action: Action): Promise<Permission[]> {
   const where = { companyId, id: ownerId };
   const write = action !== "read";
   if (ownerType === "record") {
     const record = await tx.hrRecord.findFirst({ where, select: { kind: true } });
     const def = record && KINDS[record.kind];
-    if (def?.files) return recordPermission(def, write);
+    if (def?.files) return [recordPermission(def, write)];
   } else if (ownerType === "expense") {
     const expense = await tx.hrExpense.findFirst({ where, select: { employeeId: true } });
     if (expense) {
-      if (!write) return "expenses.view";
+      if (!write) return ["expenses.view"];
       await lockEmployee(tx, companyId, expense.employeeId);
       const locked = await tx.hrExpense.findFirst({ where, select: { claimId: true } });
       if (locked?.claimId) throw AppError.conflict("This expense is part of a claim, so its files cannot change.");
-      return "expenses.manage";
+      return ["expenses.manage"];
     }
   } else if (ownerType === "leave") {
-    const leave = await tx.hrLeave.findFirst({ where, select: { status: true } });
+    const leave = await tx.hrLeave.findFirst({ where, select: { status: true, category: true } });
     if (leave) {
-      if (!write) return "leaves.view";
+      // What is attached to sick leave is a medical certificate: seeing or removing it needs medical access.
+      const medical: Permission[] = leave.category === "SICK" && action !== "add" ? ["medical.view"] : [];
+      if (!write) return ["leaves.view", ...medical];
       // Evidence on a decided request is removed only by someone who could delete the request.
-      return action === "remove" && leave.status !== "PENDING" ? "leaves.delete" : "leaves.add";
+      return [action === "remove" && leave.status !== "PENDING" ? "leaves.delete" : "leaves.add", ...medical];
     }
-  } else if (await tx.hrDocument.count({ where })) return write ? "documents.manage" : "documents.view";
+  } else if (await tx.hrDocument.count({ where })) return [write ? "documents.manage" : "documents.view"];
   throw AppError.notFound("The record for this file was not found.");
 }
 
@@ -54,7 +56,7 @@ async function findFile(tx: Tx, req: Request, action: Action) {
   const { companyId } = req.ctx!;
   const file = await tx.hrFile.findFirst({ where: { companyId, id: idParam(req) } });
   if (!file) throw AppError.notFound("File not found.");
-  assertCan(req, await permissionFor(tx, companyId, file.ownerType as Owner, file.ownerId, action));
+  for (const needed of await permissionsFor(tx, companyId, file.ownerType as Owner, file.ownerId, action)) assertCan(req, needed);
   return file;
 }
 
@@ -64,7 +66,7 @@ filesRouter.get("/", handle(async (req, res) => {
   const { ownerType, ownerId } = parse(ownerSchema, req.query);
   const { companyId } = req.ctx!;
   send(res, await withTenant(companyId, async (tx) => {
-    assertCan(req, await permissionFor(tx, companyId, ownerType, ownerId, "read"));
+    for (const needed of await permissionsFor(tx, companyId, ownerType, ownerId, "read")) assertCan(req, needed);
     return tx.hrFile.findMany({ where: { companyId, ownerType, ownerId }, select: { id: true, name: true, size: true, createdAt: true }, orderBy: { createdAt: "asc" } });
   }));
 }));
@@ -76,14 +78,8 @@ filesRouter.post("/", heavyLimiter, handle(async (req, res) => {
   send(res, await withTenant(companyId, async (tx) => {
     // The company first, then the employee: the same order everywhere, so nothing waits in a circle.
     await lockCompany(tx, companyId);
-    assertCan(req, await permissionFor(tx, companyId, ownerType, ownerId, "add"));
-    if ((await tx.hrFile.count({ where: { companyId, ownerType, ownerId } })) >= MAX_FILES) throw AppError.conflict(`At most ${MAX_FILES} files.`);
-    const used = (await tx.hrFile.aggregate({ where: { companyId }, _sum: { size: true } }))._sum.size ?? 0;
-    if (used + file.size > MAX_COMPANY_BYTES) throw AppError.conflict("This company has used its file storage. Delete files that are no longer needed.");
-    const row = await tx.hrFile.create({ data: { ...file, companyId, ownerType, ownerId } });
-    // File names can themselves be private ("sick note ..."), so the log does not repeat them.
-    await audit(tx, req.ctx!, "Created", `${ownerType} file`, `Attached a file to a ${ownerType}`);
-    return { id: row.id, name: row.name, size: row.size };
+    for (const needed of await permissionsFor(tx, companyId, ownerType, ownerId, "add")) assertCan(req, needed);
+    return storeFile(tx, req.ctx!, ownerType, ownerId, file);
   }), "File attached.", 201);
 }));
 

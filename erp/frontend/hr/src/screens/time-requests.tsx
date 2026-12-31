@@ -1,12 +1,12 @@
 "use client";
-import { Check, Pencil, Plus, Trash2, X } from "lucide-react";
+import { Check, Pencil, Plus, Printer, Trash2, X } from "lucide-react";
 import { useSearchParams } from "next/navigation";
 import { useState } from "react";
 import { askConfirm } from "@/components/confirm";
 import { FormModal, type FieldDef } from "@/components/form";
 import { DataTable, PageHeader, type Column } from "@/components/ui";
 import { useAct, useGet } from "@/lib/query";
-import { distinct, Filter, Status, useRemove } from "../components";
+import { distinct, Filter, printDocument, Status, useRemove } from "../components";
 import { employeeChoices, title, useCan, useHr, useOptions } from "../lib";
 
 interface Row {
@@ -63,7 +63,7 @@ export function TimeRequests({ kind }: { kind: "toil" | "overtime" }) {
       ? [{ head: "Allowance (days)", num: true, cell: (r: Row) => r.allowance }, { head: "Consumed", num: true, cell: (r: Row) => r.consumed }, { head: "Expires", cell: (r: Row) => r.expiresOn || "—" }]
       : [{ head: "Requested", num: true, cell: (r: Row) => r.requested }, { head: "Approved", num: true, cell: (r: Row) => r.approved || "—" }]),
     { head: "Detail", cell: (r) => r.detail ?? "—" },
-    { head: "Status", cell: (r) => <Status value={r.status} /> },
+    { head: "Status", sort: (r) => r.status, cell: (r) => <Status value={r.status} /> },
     { head: "Approved / Rejected by", cell: (r) => r.decidedByName ?? "—" },
     { head: "Action", cell: (r) => (
       <div className="flex gap-1">
@@ -73,6 +73,7 @@ export function TimeRequests({ kind }: { kind: "toil" | "overtime" }) {
             <button className="btn" aria-label={`Reject ${r.employee}`} title="Reject" onClick={() => reject(r)}><X size={14} /></button>
           </>
         )}
+        <button className="btn" aria-label={`Print ${name} of ${r.employee}`} title="Print this employee's entries" onClick={() => printDocument(api, kind, { employeeId: r.employeeId })}><Printer size={14} /></button>
         {r.status === "PENDING" && can("time.add") && <button className="btn" aria-label="Edit" onClick={() => setEditing(r)}><Pencil size={14} /></button>}
         {can("time.delete") && <button className="btn btn-danger" aria-label="Delete" onClick={() => remove(`${base}/${r.id}`, name)}><Trash2 size={14} /></button>}
       </div>
@@ -90,7 +91,7 @@ export function TimeRequests({ kind }: { kind: "toil" | "overtime" }) {
         <Filter label="Employee" value={filter.employee} onChange={set("employee")} options={distinct(list.data, (r) => r.employeeId, (r) => r.employee)} />
         <Filter label="Status" value={filter.status} onChange={set("status")} options={["PENDING", "APPROVED", "REJECTED"].map((v) => ({ value: v, label: title(v) }))} />
       </div>
-      <DataTable source={{ data: rows, error: list.error, isLoading: list.isLoading }} columns={columns} empty={`No ${name} entries.`} search={(r) => `${r.employee} ${r.code} ${r.detail}`} />
+      <DataTable controls source={{ data: rows, error: list.error, isLoading: list.isLoading }} columns={columns} empty={`No ${name} entries.`} search={(r) => `${r.employee} ${r.code} ${r.detail}`} />
       {editing && (
         <FormModal title={editing === "new" ? `Add ${name}` : `Edit ${name}`} path={editing === "new" ? base : `${base}/${editing.id}`} method={editing === "new" ? "POST" : "PUT"}
           onClose={() => setEditing(null)}

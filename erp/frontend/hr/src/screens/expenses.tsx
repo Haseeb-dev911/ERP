@@ -1,5 +1,5 @@
 "use client";
-import { Eye, Paperclip, Pencil, Plus, ReceiptText, Trash2 } from "lucide-react";
+import { Eye, Paperclip, Pencil, Plus, Printer, ReceiptText, Trash2 } from "lucide-react";
 import { useSearchParams } from "next/navigation";
 import { useState } from "react";
 import { askConfirm } from "@/components/confirm";
@@ -7,8 +7,8 @@ import { DataTable, Modal, PageHeader, Pending, type Column } from "@/components
 import { useAct, useGet } from "@/lib/query";
 import { money, sumCents } from "@/lib/format";
 import { plainNumber } from "@/lib/validation";
-import { Attachments, CheckList, distinct, Filter, Status, useRemove } from "../components";
-import { choices, employeeChoices, title, todayIn, useCan, useHr, useMeta, useOptions } from "../lib";
+import { Attachments, CheckList, distinct, Filter, printDocument, Status, useRemove } from "../components";
+import { arranged, choices, employeeChoices, title, todayIn, useCan, useHr, useMeta, useOptions } from "../lib";
 
 interface Who { employee: string; employeeId: string; code: string; department: string; departmentId: string | null; team: string; teamId: string | null }
 interface Expense extends Who { id: string; typeId: string; tagId: string | null; type: string; tag: string; date: string; amount: string; tax: string; total: string; notes: string | null; status: string }
@@ -151,9 +151,9 @@ export function Expenses() {
     { key: "amount", head: "Amount", num: true, cell: (r) => money(r.amount) },
     { key: "tax", head: "Tax Amount", num: true, cell: (r) => money(r.tax) },
     { key: "total", head: "Total Amount", num: true, cell: (r) => money(r.total) },
-    { key: "status", head: "Status", cell: (r) => <Status value={r.status} /> },
+    { key: "status", head: "Status", sort: (r) => r.status, cell: (r) => <Status value={r.status} /> },
   ];
-  const hidden = new Set(meta.data?.content.expenses);
+  const shown = arranged(meta.data?.content, "expenses", all, (c) => c.key, (c, head) => ({ ...c, head }));
   return (
     <>
       <PageHeader title="Expense Detail">
@@ -169,8 +169,8 @@ export function Expenses() {
         <Filter label="Team" value={filter.team} onChange={set("team")} options={distinct(list.data, (r) => r.teamId, (r) => r.team)} />
         <Filter label="Employee" value={filter.employee} onChange={set("employee")} options={distinct(list.data, (r) => r.employeeId, (r) => r.employee)} />
       </div>
-      <DataTable source={{ data: rows, error: list.error, isLoading: list.isLoading }} empty="No expenses yet." search={(r) => `${r.employee} ${r.type} ${r.tag} ${r.notes}`}
-        columns={[...all.filter((c) => !hidden.has(c.key)), { head: "Action", cell: (r) => (
+      <DataTable controls source={{ data: rows, error: list.error, isLoading: list.isLoading }} empty="No expenses yet." search={(r) => `${r.employee} ${r.type} ${r.tag} ${r.notes}`}
+        columns={[...shown, { head: "Action", cell: (r) => (
           <div className="flex gap-1">
             <button className="btn" aria-label="Attachments" onClick={() => setFilesOf(r)}><Paperclip size={14} /></button>
             {manage && r.status === "PENDING" && (
@@ -228,6 +228,7 @@ function ClaimView({ id, onClose }: { id: string; onClose: () => void }) {
             </table>
           </div>
           <p className="text-right font-semibold">Claim total: {money(data.total)}</p>
+          <button className="btn" onClick={() => printDocument(api, "claim", { claimId: id })}><Printer size={14} />Print</button>
           {can("claims.approve") && (
             <div className="flex flex-wrap justify-end gap-2">
               {returns.map(([to, label]) => <button key={to} className="btn" onClick={() => run("return", label, "Send this claim back?", { to })}>{label}</button>)}
@@ -265,11 +266,11 @@ export function Claims() {
         <Filter label="Employee" value={filter.employee} onChange={set("employee")} options={distinct(list.data, (r) => r.employeeId, (r) => r.employee)} />
         <Filter label="Status" value={filter.status} onChange={set("status")} options={["SUBMITTED", "APPROVED", "REJECTED", "PAID"].map((v) => ({ value: v, label: title(v) }))} />
       </div>
-      <DataTable source={{ data: rows, error: list.error, isLoading: list.isLoading }} empty="No claims yet." search={(r) => `${r.employee} ${r.manager} ${r.remarks}`} columns={[
+      <DataTable controls source={{ data: rows, error: list.error, isLoading: list.isLoading }} empty="No claims yet." search={(r) => `${r.employee} ${r.manager} ${r.remarks}`} columns={[
         { head: "Employee", cell: (r) => r.employee }, { head: "Department", cell: (r) => r.department || "—" }, { head: "Team", cell: (r) => r.team || "—" },
         { head: "Claim Date", cell: (r) => r.claimDate }, { head: "Remarks", cell: (r) => r.remarks ?? "—" },
         { head: "Total Amount", num: true, cell: (r) => money(r.total) }, { head: "Approver", cell: (r) => r.manager },
-        { head: "Status", cell: (r) => <Status value={r.status} /> },
+        { head: "Status", sort: (r) => r.status, cell: (r) => <Status value={r.status} /> },
         { head: "Action", cell: (r) => <button className="btn" aria-label={`View claim of ${r.employee}`} onClick={() => setViewing(r.id)}><Eye size={14} /></button> },
       ]} />
       {viewing && <ClaimView id={viewing} onClose={() => setViewing(null)} />}

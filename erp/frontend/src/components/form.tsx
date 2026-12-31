@@ -55,7 +55,7 @@ export function Field({ def, input, error, required }: { def: FieldDef; input: U
       ) : type === "money" ? (
         <div className="relative">
           <span className="muted absolute top-1/2 left-3 -translate-y-1/2 text-xs font-semibold" aria-hidden="true">Rs.</span>
-          <input className="input !pl-10" inputMode="decimal" {...props} />
+          <input className="input pl-10!" inputMode="decimal" {...props} />
         </div>
       ) : (
         <input className="input" type={isNumeric(type) ? "text" : type} inputMode={isNumeric(type) ? (type === "integer" ? "numeric" : "decimal") : undefined}
@@ -105,8 +105,12 @@ interface FormModalProps {
   method?: string;
   submit?: string;
   extra?: (values: FieldValues) => object;
+  /** Sends the values itself, when saving takes more than one request. */
+  save?: (body: Record<string, unknown>) => Promise<unknown>;
   /** For sensitive records, whose half-typed values must not be kept in the browser. */
   noDraft?: boolean;
+  /** Inputs the field list cannot describe; their values come in through `extra`. */
+  children?: ReactNode | ((set: (field: string, value: string) => void) => ReactNode);
   onClose: () => void;
 }
 
@@ -125,12 +129,12 @@ export function FormModal(props: FormModalProps) {
   );
 }
 
-function ModalForm({ fields, path, method, submit = "Save", extra, onClose, initial, draft }: FormModalProps & {
+function ModalForm({ fields, path, method, submit = "Save", extra, save, onClose, initial, draft, children }: FormModalProps & {
   method: string; initial: FieldValues; draft: FormDraft<FieldValues>;
 }) {
   const client = useQueryClient();
   const form = useRef<HTMLFormElement>(null);
-  const { register, handleSubmit, setError, watch, control, reset, formState } = useForm<FieldValues>({ defaultValues: draft.value, shouldFocusError: false });
+  const { register, handleSubmit, setError, setValue, watch, control, reset, formState } = useForm<FieldValues>({ defaultValues: draft.value, shouldFocusError: false });
   const [failure, setFailure] = useState("");
   // Re-render on typing only when a field's visibility or requirement depends on other values.
   const dynamic = fields.some((f) => f.show || typeof f.required === "function");
@@ -144,7 +148,8 @@ function ModalForm({ fields, path, method, submit = "Save", extra, onClose, init
     setFailure("");
     const body = Object.fromEntries(visible.filter((f) => !f.disabled).map((f) => [f.name, isNumeric(f.type) ? plainNumber(v[f.name]) : v[f.name]]));
     try {
-      await api(path, method, { ...body, ...extra?.(v) });
+      const all = { ...body, ...extra?.(v) };
+      await (save ? save(all) : api(path, method, all));
       draft.complete();
       toast.success("Saved.");
       await invalidateAfter(client, path);
@@ -166,6 +171,7 @@ function ModalForm({ fields, path, method, submit = "Save", extra, onClose, init
       {visible.map((f) => (
         <Field key={f.name} def={f} required={isRequired(f, values)} input={register(f.name, fieldRules(f))} error={formState.errors[f.name]?.message as string} />
       ))}
+      {typeof children === "function" ? children((field, value) => setValue(field, value, { shouldDirty: true })) : children}
       {failure && <p className="error sm:col-span-2" role="alert">{failure}</p>}
       {fields.some((f) => f.required) && <RequiredNote className="sm:col-span-2" />}
       <div className="flex justify-end gap-2 sm:col-span-2">

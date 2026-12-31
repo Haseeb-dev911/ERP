@@ -1,5 +1,5 @@
 "use client";
-import { Eye, Plus, Trash2, Upload } from "lucide-react";
+import { Eye, KeyRound, Plus, Trash2, Upload } from "lucide-react";
 import { useRouter, useSearchParams } from "next/navigation";
 import { useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
@@ -10,11 +10,12 @@ import { PageLink } from "@/components/page-link";
 import { DataTable, DownloadButton, Modal, PageHeader, type Column } from "@/components/ui";
 import { api as call } from "@/lib/api";
 import { errorText, invalidateAfter, useGet } from "@/lib/query";
-import { distinct, Filter, Status, useRemove } from "../components";
-import { choices, fieldDefs, useCan, useHr, useMeta, useOptions } from "../lib";
+import { distinct, Filter, RowMenu, Status, useRemove } from "../components";
+import { arranged, choices, fieldDefs, useCan, useHr, useMeta, useOptions } from "../lib";
+import { OnlineAccess } from "./online-access";
 
 interface Row {
-  id: string; code: string; refNo: string | null; preferredName: string; mobile: string | null; email: string | null; department: string;
+  id: string; code: string; roles?: string; refNo: string | null; preferredName: string; mobile: string | null; email: string | null; department: string;
   departmentId: string | null; jobTitle: string; designationId: string | null; team: string; teamId: string | null; locationId: string | null;
   managers: string; isManager: boolean; title: string | null; firstName: string; lastName: string | null; joiningDate: string; status: string;
   online: boolean; payrollMissing: string[];
@@ -91,7 +92,21 @@ export function Employees() {
   const list = useGet<Row[]>(`${api}/employees`);
   const [adding, setAdding] = useState(useSearchParams().get("add") === "1");
   const [importing, setImporting] = useState(false);
+  const [access, setAccess] = useState<Row | null>(null);
   const [filter, setFilter] = useState({ department: "", team: "", location: "", manager: "", job: "" });
+
+  /** Adds the employee, then invites them when an email was given. */
+  const add = async ({ onlineAccessEmail, ...employee }: Record<string, unknown>) => {
+    const made = await call<{ id: string }>(`${api}/employees`, "POST", employee);
+    if (!onlineAccessEmail) return;
+    try {
+      const sent = await call<{ emailSent: boolean }>(`${api}/invitations`, "POST", { email: onlineAccessEmail, employeeId: made.id, access: [{ dashboard: "EMPLOYEE" }] });
+      if (!sent.emailSent) toast.warning("Employee added, but the invitation email could not be sent. Use Online Access to resend it.");
+    } catch (e) {
+      // The employee exists now, so the form must not be sent again.
+      toast.error(`Employee added without online access: ${errorText(e)}`);
+    }
+  };
   const set = (key: keyof typeof filter) => (value: string) => setFilter((f) => ({ ...f, [key]: value }));
 
   const rows = list.data?.filter((r) =>
@@ -102,7 +117,7 @@ export function Employees() {
   const all: (Column<Row> & { key: string })[] = [
     { key: "id", head: "ID", cell: (r) => r.code },
     { key: "refNo", head: "Ref No.", cell: (r) => r.refNo ?? "—" },
-    { key: "preferredName", head: "Preferred Name", cell: (r) => <PageLink className="link" href={`${page}/employees/${r.id}`}>{r.preferredName}</PageLink> },
+    { key: "preferredName", head: "Preferred Name", sort: (r) => r.preferredName, cell: (r) => <PageLink className="link" href={`${page}/employees/${r.id}`}>{r.preferredName}</PageLink> },
     { key: "mobile", head: "Mobile", cell: (r) => r.mobile ?? "—" },
     { key: "email", head: "Email", cell: (r) => r.email ?? "—" },
     { key: "department", head: "Department", cell: (r) => r.department || "—" },
@@ -113,25 +128,30 @@ export function Employees() {
     { key: "lastName", head: "Last Name", cell: (r) => r.lastName ?? "—" },
     { key: "jobTitle", head: "Job Title", cell: (r) => r.jobTitle || "—" },
     { key: "joiningDate", head: "Joining Date", cell: (r) => r.joiningDate || "—" },
-    { key: "status", head: "Status", cell: (r) => (
+    ...(can("roles.manage") ? [{ key: "roles", head: "Roles", cell: (r: Row) => r.roles || "—" }] : []),
+    { key: "status", head: "Status", sort: (r) => r.status, cell: (r) => (
       <span className="flex items-center gap-1">
         <Status value={r.status} />
+        {r.online && <span className="badge badge-info">Online access</span>}
         {r.payrollMissing.length > 0 && <span className="badge" style={{ color: "var(--warn)" }} title={`Missing for payroll: ${r.payrollMissing.join(", ")}`}>Payroll incomplete</span>}
       </span>
     ) },
   ];
-  // Columns hidden under Settings → Content Settings.
-  const hidden = new Set(meta.data?.content.employees);
+  // Order, names and hidden columns as set under Settings → Content Settings.
+  const shown = arranged(meta.data?.content, "employees", all, (c) => c.key, (c, head) => ({ ...c, head }));
   const columns: Column<Row>[] = [
-    ...all.filter((c) => !hidden.has(c.key)),
+    ...shown,
     { head: "Action", cell: (r) => (
       <div className="flex gap-1">
         {can("profile.view") && <PageLink className="btn" aria-label={`View ${r.preferredName}`} href={`${page}/employees/${r.id}`}><Eye size={14} /></PageLink>}
-        {can("employees.delete") && (
-          <button className="btn btn-danger" aria-label={`Delete ${r.preferredName}`}
-            onClick={() => remove(`${api}/employees/${r.id}`, "employee", `Delete ${r.preferredName}? An employee with payroll or HR history is kept; record a termination instead.`)}>
-            <Trash2 size={14} />
-          </button>
+        {(can("roles.manage") || can("employees.delete")) && (
+          <RowMenu label={`Actions for ${r.preferredName}`} items={[
+            ...(can("roles.manage") ? [{ label: "Online Access", icon: <KeyRound size={14} />, run: () => setAccess(r) }] : []),
+            ...(can("employees.delete") ? [{
+              label: "Delete", icon: <Trash2 size={14} />, danger: true,
+              run: () => remove(`${api}/employees/${r.id}`, "employee", `Delete ${r.preferredName}? An employee with payroll or HR history is kept; record a termination instead.`),
+            }] : []),
+          ]} />
         )}
       </div>
     ) },
@@ -151,12 +171,16 @@ export function Employees() {
         <Filter label="Job Title" value={filter.job} onChange={set("job")} options={distinct(list.data, (r) => r.designationId, (r) => r.jobTitle)} />
         <button className="btn" onClick={() => setFilter({ department: "", team: "", location: "", manager: "", job: "" })}>Reset</button>
       </div>
-      <DataTable source={{ data: rows, error: list.error, isLoading: list.isLoading }} columns={columns} empty="No employees yet. Add the first one."
+      <DataTable controls source={{ data: rows, error: list.error, isLoading: list.isLoading }} columns={columns} empty="No employees yet. Add the first one."
         search={(r) => `${r.code} ${r.refNo} ${r.preferredName} ${r.firstName} ${r.lastName} ${r.email} ${r.mobile}`} />
       {adding && can("employees.add") && meta.data && (
-        <FormModal title="Add Employee" path={`${api}/employees`} submit="Add" onClose={() => { setAdding(false); router.replace(`${page}/employees`); }}
-          fields={fieldDefs(meta.data.fields.personal!.filter((f) => ["firstName", "middleName", "lastName", "groupId"].includes(f.name)), options.data)} />
+        <FormModal title="Add Employee" path={`${api}/employees`} submit="Add" save={add} onClose={() => { setAdding(false); router.replace(`${page}/employees`); }}
+          fields={[
+            ...fieldDefs(meta.data.fields.personal!.filter((f) => ["firstName", "middleName", "lastName", "groupId"].includes(f.name)), options.data),
+            ...(can("roles.manage") ? [{ name: "onlineAccessEmail", label: "Email for online access (optional)", type: "email" as const, wide: true, hint: "Sends an invitation to set a password and sign in as this employee." }] : []),
+          ]} />
       )}
+      {access && <OnlineAccess employeeId={access.id} name={access.preferredName} onClose={() => setAccess(null)} />}
       {importing && <ValidatedImport title="Import employees" path={`${api}/employees/import`} templatePath={`${api}/employees/import/template`} fileName="employees-template.xlsx" onClose={() => setImporting(false)} />}
     </>
   );

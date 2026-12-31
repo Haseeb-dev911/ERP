@@ -14,6 +14,12 @@ const key = (req: Request) => String(req.params.key);
 const criteria = (req: Request) => parse(criteriaSchema, Object.fromEntries(Object.entries(req.query).filter(([, v]) => v !== "")));
 const format = z.enum(["xlsx", "pdf"], "Choose xlsx or pdf.");
 
+/** The company logo, for the printed page. Before "/:key", which would take "logo" for a report. */
+reportsRouter.get("/logo", handle(async (req, res) => {
+  const logo = await service.logo(req.ctx!);
+  res.set("Cache-Control", "private, no-store").type(logo.mime).send(Buffer.from(logo.image));
+}));
+
 reportsRouter.get("/", handle(async (req, res) => send(res, await service.catalogue(req.ctx!, req.permissions!))));
 reportsRouter.get("/:key", handle(async (req, res) => send(res, await service.run(req.ctx!, key(req), req.permissions!, criteria(req)))));
 
@@ -21,7 +27,8 @@ reportsRouter.get("/:key/export", heavyLimiter, handle(async (req, res) => {
   assertCan(req, "reports.export");
   const type = parse(format, req.query.format);
   const report = await service.run(req.ctx!, key(req), req.permissions!, criteria(req));
-  const file = type === "pdf" ? await reportPdf(report, await service.heading(req.ctx!)) : await reportWorkbook(report);
+  const heading = { ...report.layout!.header, logo: report.layout!.header.logo ? (await service.logo(req.ctx!)).image : undefined };
+  const file = type === "pdf" ? await reportPdf(report, heading) : await reportWorkbook(report, heading);
   res.set("Cache-Control", "private, no-store").attachment(`${report.key}-${report.printedOn}.${type}`).send(file);
 }));
 
